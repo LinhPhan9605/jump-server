@@ -9,6 +9,7 @@ pub mod event_bus;
 pub mod store;
 pub mod terminal;
 pub mod tunnel;
+pub mod updater;
 
 pub use commands::{
     CreateGroupCommand, DeleteConnectionCommand, DeleteGroupCommand, DuplicateConnectionCommand,
@@ -18,6 +19,7 @@ pub use event_bus::{EventBus, SubscriberId};
 pub use store::ConfigStore;
 pub use terminal::{launch_ssh_terminal, run_ssh_terminal_foreground};
 pub use tunnel::{TunnelManager, TunnelSnapshot, resolve_and_check_local_port};
+pub use updater::{ReleaseInfo, UpdateManager, UpdateState};
 
 use jump_core::{CoreResult, JumpWorkspaceState, WorkspaceEvent};
 

@@ -7,6 +7,7 @@ use eframe::egui::{
     Modifiers, RichText, ScrollArea, Sense, SidePanel, Stroke, TextEdit, TopBottomPanel, Ui, Vec2,
 };
 use jump_core::{ConnectionProfile, ConnectionProtocol, EnvironmentTag, TunnelStatus};
+use jump_engine::{UpdateManager, UpdateState};
 use jump_ui::{JumpAppShell, SidebarView};
 
 use crate::font::setup_system_fonts;
@@ -51,14 +52,149 @@ pub struct JumpGuiApp {
     shell: JumpAppShell,
     palette: AppPalette,
     delete_confirm_id: Option<String>,
+    updater: UpdateManager,
 }
 
 impl JumpGuiApp {
     pub fn new(shell: JumpAppShell, palette: AppPalette) -> Self {
+        let mut updater = UpdateManager::new();
+        updater.start_check_and_download(env!("CARGO_PKG_VERSION"), true);
         Self {
             shell,
             palette,
             delete_confirm_id: None,
+            updater,
+        }
+    }
+
+    fn render_update_banner(&mut self, ctx: &egui::Context) {
+        if self.updater.is_dismissed() {
+            return;
+        }
+        let state = self.updater.state();
+        match state {
+            UpdateState::Downloading { version } => {
+                let palette = self.palette;
+                TopBottomPanel::top("jump_update_banner")
+                    .frame(
+                        Frame::NONE
+                            .fill(Color32::from_rgb(0x16, 0x26, 0x3A))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x25, 0x4E, 0x7A)))
+                            .inner_margin(Margin::symmetric(14, 7)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            inline_icon(ui, IconKind::Clock, 13.0, palette.step2_sky);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Phát hiện bản mới {version} — đang tự động tải về và xác minh SHA-256..."
+                                ))
+                                .size(12.0)
+                                .color(palette.fg),
+                            );
+                        });
+                    });
+            }
+            UpdateState::ReadyToInstall {
+                version,
+                release_url,
+                ..
+            } => {
+                let palette = self.palette;
+                let mut trigger_install = false;
+                let mut dismiss = false;
+                TopBottomPanel::top("jump_update_banner")
+                    .frame(
+                        Frame::NONE
+                            .fill(Color32::from_rgb(0x13, 0x2E, 0x22))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0x7A, 0x4B)))
+                            .inner_margin(Margin::symmetric(14, 7)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            inline_icon(ui, IconKind::DotFilled, 11.0, palette.ok);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Đã tải sẵn JumpServer {version} — bấm cài đặt để cập nhật & khởi động lại."
+                                ))
+                                .size(12.0)
+                                .color(palette.fg)
+                                .strong(),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_button(
+                                    ui,
+                                    IconKind::Close,
+                                    Vec2::splat(22.0),
+                                    11.0,
+                                    palette.muted,
+                                    Color32::TRANSPARENT,
+                                    Stroke::NONE,
+                                    CornerRadius::same(4),
+                                )
+                                .on_hover_text("Để sau")
+                                .clicked()
+                                {
+                                    dismiss = true;
+                                }
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new("Cài đặt & Khởi động lại")
+                                                .size(11.5)
+                                                .color(Color32::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(Color32::from_rgb(0x16, 0xA3, 0x4A))
+                                        .corner_radius(CornerRadius::same(6)),
+                                    )
+                                    .clicked()
+                                {
+                                    trigger_install = true;
+                                }
+                                ui.hyperlink_to(
+                                    RichText::new("Chi tiết").size(11.5).color(palette.step2_sky),
+                                    &release_url,
+                                );
+                            });
+                        });
+                    });
+                if dismiss {
+                    self.updater.dismiss_banner();
+                }
+                if trigger_install {
+                    let _ = self.shell.store.save(&self.shell.state);
+                    self.shell.tunnels.stop_all();
+                    match self.updater.apply_staged_update_and_relaunch() {
+                        Ok(_) => {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        Err(err) => {
+                            self.shell.status_toast = Some(format!("Lỗi cập nhật: {err}"));
+                        }
+                    }
+                }
+            }
+            UpdateState::Installing { version } => {
+                let palette = self.palette;
+                TopBottomPanel::top("jump_update_banner")
+                    .frame(
+                        Frame::NONE
+                            .fill(Color32::from_rgb(0x13, 0x2E, 0x22))
+                            .inner_margin(Margin::symmetric(14, 7)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Đang cài đặt JumpServer {version} và khởi động lại..."
+                            ))
+                            .size(12.0)
+                            .color(palette.ok)
+                            .strong(),
+                        );
+                    });
+            }
+            _ => {}
         }
     }
 
@@ -219,6 +355,93 @@ impl JumpGuiApp {
                             .size(12.0)
                             .color(palette.muted),
                     );
+                    ui.add_space(4.0);
+                    match self.updater.state() {
+                        UpdateState::Checking => {
+                            ui.label(
+                                RichText::new("Đang kiểm tra bản mới...")
+                                    .size(11.0)
+                                    .color(palette.step2_sky),
+                            );
+                        }
+                        UpdateState::Downloading { version } => {
+                            ui.label(
+                                RichText::new(format!("Đang tải {version}..."))
+                                    .size(11.0)
+                                    .color(palette.step2_sky),
+                            );
+                        }
+                        UpdateState::ReadyToInstall { version, .. } => {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new(format!("Cập nhật {version}"))
+                                            .size(11.0)
+                                            .color(Color32::WHITE)
+                                            .strong(),
+                                    )
+                                    .fill(Color32::from_rgb(0x16, 0xA3, 0x4A))
+                                    .corner_radius(CornerRadius::same(12)),
+                                )
+                                .on_hover_text("Bản mới đã tải sẵn — nhấn để cài đặt & khởi động lại")
+                                .clicked()
+                            {
+                                let _ = self.shell.store.save(&self.shell.state);
+                                self.shell.tunnels.stop_all();
+                                match self.updater.apply_staged_update_and_relaunch() {
+                                    Ok(_) => {
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
+                                    Err(err) => {
+                                        self.shell.status_toast =
+                                            Some(format!("Lỗi cập nhật: {err}"));
+                                    }
+                                }
+                            }
+                        }
+                        UpdateState::UpToDate { .. } => {
+                            ui.label(
+                                RichText::new("Đang dùng bản mới nhất")
+                                    .size(11.0)
+                                    .color(palette.ok),
+                            );
+                        }
+                        UpdateState::Error { message } => {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("Thử kiểm tra lại")
+                                            .size(11.0)
+                                            .color(palette.step1_amber),
+                                    )
+                                    .fill(Color32::from_rgb(0x2B, 0x2D, 0x35))
+                                    .corner_radius(CornerRadius::same(12)),
+                                )
+                                .on_hover_text(message)
+                                .clicked()
+                            {
+                                self.updater
+                                    .start_check_and_download(env!("CARGO_PKG_VERSION"), false);
+                            }
+                        }
+                        UpdateState::Idle | UpdateState::Installing { .. } => {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("Kiểm tra cập nhật")
+                                            .size(11.0)
+                                            .color(palette.muted),
+                                    )
+                                    .fill(Color32::from_rgb(0x28, 0x2A, 0x31))
+                                    .corner_radius(CornerRadius::same(12)),
+                                )
+                                .clicked()
+                            {
+                                self.updater
+                                    .start_check_and_download(env!("CARGO_PKG_VERSION"), false);
+                            }
+                        }
+                    }
                     ui.add_space(6.0);
                     let total = self.shell.state.connections.len();
                     let active = self.shell.tunnels.active_count();
@@ -1801,6 +2024,7 @@ impl eframe::App for JumpGuiApp {
         self.shell.poll_tunnels();
         self.handle_shortcuts(ctx);
 
+        self.render_update_banner(ctx);
         self.render_sidebar(ctx);
         self.render_host_details_panel(ctx);
         self.render_log_drawer(ctx);
@@ -1811,7 +2035,7 @@ impl eframe::App for JumpGuiApp {
         }
         self.render_popups(ctx);
 
-        if self.shell.tunnels.active_count() > 0 {
+        if self.shell.tunnels.active_count() > 0 || self.updater.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(350));
         }
     }
