@@ -14,17 +14,17 @@ use crate::font::setup_system_fonts;
 use crate::icons::{IconKind, icon_button, icon_pill_badge, icon_text_button, inline_icon};
 use crate::modal::{ModalAction, render_connection_modal};
 use crate::theme::{
-    AppPalette, apply_global_visuals, env_pill_colors, paint_brand_logo, paint_host_badge,
+    AppPalette, apply_global_visuals, env_pill_colors, paint_host_badge,
     paint_service_badge, pill_badge,
 };
 
-const EMBEDDED_APP_ICON_RGBA: &[u8] = include_bytes!("../../../assets/app_icon_128.rgba");
+const EMBEDDED_APP_ICON_256_RGBA: &[u8] = include_bytes!("../../../assets/app_icon_256.rgba");
 
 pub fn launch_native_window(shell: JumpAppShell) -> Result<(), String> {
     let icon = std::sync::Arc::new(egui::IconData {
-        rgba: EMBEDDED_APP_ICON_RGBA.to_vec(),
-        width: 128,
-        height: 128,
+        rgba: EMBEDDED_APP_ICON_256_RGBA.to_vec(),
+        width: 256,
+        height: 256,
     });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -42,7 +42,12 @@ pub fn launch_native_window(shell: JumpAppShell) -> Result<(), String> {
             setup_system_fonts(&cc.egui_ctx);
             let palette = AppPalette::dark();
             apply_global_visuals(&cc.egui_ctx, &palette);
-            Ok(Box::new(JumpGuiApp::new(shell, palette)))
+            let brand_logo_tex = cc.egui_ctx.load_texture(
+                "jump_server_brand_logo",
+                egui::ColorImage::from_rgba_unmultiplied([256, 256], EMBEDDED_APP_ICON_256_RGBA),
+                egui::TextureOptions::LINEAR,
+            );
+            Ok(Box::new(JumpGuiApp::new(shell, palette, brand_logo_tex)))
         }),
     )
     .map_err(|e| format!("Không thể mở cửa sổ desktop: {e}"))
@@ -53,10 +58,15 @@ pub struct JumpGuiApp {
     palette: AppPalette,
     delete_confirm_id: Option<String>,
     updater: UpdateManager,
+    brand_logo_tex: egui::TextureHandle,
 }
 
 impl JumpGuiApp {
-    pub fn new(shell: JumpAppShell, palette: AppPalette) -> Self {
+    pub fn new(
+        shell: JumpAppShell,
+        palette: AppPalette,
+        brand_logo_tex: egui::TextureHandle,
+    ) -> Self {
         let mut updater = UpdateManager::new();
         updater.start_check_and_download(env!("CARGO_PKG_VERSION"), true);
         Self {
@@ -64,6 +74,7 @@ impl JumpGuiApp {
             palette,
             delete_confirm_id: None,
             updater,
+            brand_logo_tex,
         }
     }
 
@@ -340,10 +351,13 @@ impl JumpGuiApp {
 
                 ui.add_space(12.0);
 
-                // TablePlus-style centered emblem + Title + Version
+                // TablePlus-style centered AppIcon + Title + Version
                 ui.vertical_centered(|ui| {
-                    paint_brand_logo(ui, 82.0, &palette);
-                    ui.add_space(8.0);
+                    ui.add(egui::Image::new((
+                        self.brand_logo_tex.id(),
+                        Vec2::splat(96.0),
+                    )));
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new("JumpServer")
                             .size(22.0)

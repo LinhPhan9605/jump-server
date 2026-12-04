@@ -302,4 +302,7 @@ try savePNG(master, to: outURL.appendingPathComponent("AppIcon-1024.png"))
 let small128 = renderIcon(size: 128)
 try saveRawRGBA(small128, to: outURL.appendingPathComponent("app_icon_128.rgba"))
 
-print("Generated AppIcon-1024.png and app_icon_128.rgba in \(outDir)")
+let retina256 = renderIcon(size: 256)
+try saveRawRGBA(retina256, to: outURL.appendingPathComponent("app_icon_256.rgba"))
+
+print("Generated AppIcon-1024.png, app_icon_128.rgba and app_icon_256.rgba in \(outDir)")

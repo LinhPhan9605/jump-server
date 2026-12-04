@@ -141,6 +141,19 @@ func drawWindowFrame(_ cg: CGContext, w: CGFloat, h: CGFloat, title: String) {
     strokeRounded(cg, win, r: 16, color: RGB(0x3D4352), lw: 1.2)
 }
 
+func loadAppIcon() -> CGImage? {
+    let iconPath = CommandLine.arguments.count > 2
+        ? CommandLine.arguments[2]
+        : "assets/AppIcon-1024.png"
+    guard let nsImg = NSImage(contentsOfFile: iconPath) else {
+        return nil
+    }
+    var rect = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+    return nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+}
+
+let sharedAppIcon: CGImage? = loadAppIcon()
+
 func drawSidebar(_ cg: CGContext, origin: CGPoint, height: CGFloat, activeNav: Int) {
     let sb = CGRect(x: origin.x, y: origin.y, width: 252, height: height)
     cg.setFillColor(RGB(0x252527).cg)
@@ -167,40 +180,30 @@ func drawSidebar(_ cg: CGContext, origin: CGPoint, height: CGFloat, activeNav: I
         drawText(label, x: r.minX + 28, y: r.minY + 8, size: 12.5, weight: i == activeNav ? .semibold : .medium, color: i == activeNav ? RGB(0xFFFFFF) : RGB(0x9CA3AF))
     }
 
-    // Center amber hexagon emblem
+    // Center real AppIcon matching external macOS bundle icon
     let cx = sb.midX
-    let cy = sb.minY + 195
-    let r: CGFloat = 34
-    let top = CGPoint(x: cx, y: cy - r)
-    let rt = CGPoint(x: cx + r * 0.88, y: cy - r * 0.32)
-    let rb = CGPoint(x: cx + r * 0.68, y: cy + r * 0.72)
-    let bot = CGPoint(x: cx, y: cy + r * 0.96)
-    let lb = CGPoint(x: cx - r * 0.68, y: cy + r * 0.72)
-    let lt = CGPoint(x: cx - r * 0.88, y: cy - r * 0.32)
-    let mid = CGPoint(x: cx, y: cy + r * 0.04)
-
-    for (pts, col) in [
-        ([top, rt, mid, lt], RGB(0xFBBF24)),
-        ([lt, mid, bot, lb], RGB(0xF59E0B)),
-        ([rt, rb, bot, mid], RGB(0xD97706)),
-    ] {
-        let p = CGMutablePath()
-        p.addLines(between: pts)
-        p.closeSubpath()
-        cg.addPath(p)
-        cg.setFillColor(col.cg)
-        cg.fillPath()
+    let cy = sb.minY + 190
+    if let iconCG = sharedAppIcon {
+        let iconSize: CGFloat = 94
+        let iconRect = CGRect(x: cx - iconSize * 0.5, y: cy - iconSize * 0.5, width: iconSize, height: iconSize)
+        cg.saveGState()
+        cg.interpolationQuality = .high
+        // Flip locally so CGImage draws right-side up in our top-left flipped canvas
+        cg.translateBy(x: 0, y: iconRect.minY + iconRect.maxY)
+        cg.scaleBy(x: 1, y: -1)
+        cg.draw(iconCG, in: iconRect)
+        cg.restoreGState()
     }
-    cg.setStrokeColor(RGB(0xFFFFFF, alpha: 0.9).cg)
-    cg.setLineWidth(2.6)
-    cg.strokeEllipse(in: CGRect(x: cx - 10, y: cy - 8, width: 20, height: 20))
 
-    drawCenteredText("JumpServer", rect: CGRect(x: sb.minX, y: cy + 44, width: sb.width, height: 26), size: 21, weight: .bold, color: RGB(0xECEEF2))
-    drawCenteredText("Phiên bản 0.1.0", rect: CGRect(x: sb.minX, y: cy + 70, width: sb.width, height: 18), size: 12, weight: .regular, color: RGB(0x8E929B))
-    drawCenteredText("10 cấu hình • 2 cổng đang mở", rect: CGRect(x: sb.minX, y: cy + 92, width: sb.width, height: 18), size: 12, weight: .medium, color: RGB(0x4ADE80))
+    drawCenteredText("JumpServer", rect: CGRect(x: sb.minX, y: cy + 48, width: sb.width, height: 26), size: 21, weight: .bold, color: RGB(0xECEEF2))
+    drawCenteredText("Phiên bản 0.2.5", rect: CGRect(x: sb.minX, y: cy + 74, width: sb.width, height: 18), size: 12, weight: .regular, color: RGB(0x8E929B))
+    let updBtn = CGRect(x: cx - 58, y: cy + 96, width: 116, height: 22)
+    fillRounded(cg, updBtn, r: 11, color: RGB(0x282A31))
+    drawCenteredText("Kiểm tra cập nhật", rect: updBtn, size: 10.5, weight: .medium, color: RGB(0x9CA3AF))
+    drawCenteredText("10 cấu hình • 2 cổng đang mở", rect: CGRect(x: sb.minX, y: cy + 124, width: sb.width, height: 18), size: 12, weight: .medium, color: RGB(0x4ADE80))
 
     // Env filter pills
-    drawText("MÔI TRƯỜNG", x: sb.minX + 18, y: cy + 132, size: 10.5, weight: .bold, color: RGB(0x8E929B))
+    drawText("MÔI TRƯỜNG", x: sb.minX + 18, y: cy + 154, size: 10.5, weight: .bold, color: RGB(0x8E929B))
     let pills: [(String, RGB, RGB, CGFloat, CGFloat)] = [
         ("Tất cả", RGB(0x0284C7), RGB(0xFFFFFF), 0, 56),
         ("production", RGB(0x6E2628), RGB(0xF59E9E), 64, 78),
@@ -210,7 +213,7 @@ func drawSidebar(_ cg: CGContext, origin: CGPoint, height: CGFloat, activeNav: I
     ]
     for (idx, (t, bg, fg, dx, pw)) in pills.enumerated() {
         let row = idx < 3 ? 0 : 1
-        let pr = CGRect(x: sb.minX + 18 + dx, y: cy + 152 + CGFloat(row) * 30, width: pw, height: 24)
+        let pr = CGRect(x: sb.minX + 18 + dx, y: cy + 174 + CGFloat(row) * 30, width: pw, height: 24)
         fillRounded(cg, pr, r: 6, color: bg)
         drawCenteredText(t, rect: pr, size: 11, weight: .semibold, color: fg)
     }

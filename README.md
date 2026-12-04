@@ -68,7 +68,7 @@ Vì bản phát hành cộng đồng sử dụng chữ ký ad-hoc (chưa công c
 
 ### 📦 Tự đóng gói bản cài đặt macOS từ mã nguồn
 
-Yêu cầu **Rust >= 1.95** (Edition 2024):
+Yêu cầu **Rust >= 1.88** (Edition 2024):
 
 ```bash
 ./scripts/build-macos-installer.sh
@@ -97,7 +97,8 @@ cargo run -p jump-server-cli -- list
 
 - 🖥️ **SSH Terminal Hosts (phong cách Termius)** — Quản lý danh sách server dạng thẻ lưới 2–3 cột, bảng phải **Host Details**, thanh **Quick Connect** (`ssh user@host`) và mở thẳng cửa sổ **macOS Terminal / iTerm2 / Warp / Ghostty** chỉ bằng 1 click hoặc nhấn đúp.
 - 🔀 **Jump Host 1 cấp & 2 cấp (`Local ➔ Jump 1 ➔ Jump 2 ➔ Target`)** — Tự sinh file cấu hình tạm `ssh -F` cho từng chặng để mỗi server dùng đúng Private Key / mật khẩu riêng, có dropdown **"Chọn từ Host có sẵn..."** không cần nhập lại IP/key.
-- 🔌 **Port Forwarding (phong cách TablePlus)** — Bật/tắt nhanh **SSH Tunnel (`-L`/`-J`)** và **`kubectl port-forward`**, tự kiểm tra trùng cổng, cấp phát cổng tự động (`Local Port = 0`), xem log stdout/stderr và PID trực tiếp ở ngăn kéo dưới.
+- 🔌 **Port Forwarding (phong cách TablePlus)** — Bật/tắt nhanh **SSH Tunnel (`-L`/`-J`)** và **`kubectl port-forward`** (tự tìm `kubectl` trên macOS/Ubuntu/Windows, tự động **Auto-Reconnect** khi pod reset/rớt kết nối), tự kiểm tra trùng cổng, cấp phát cổng tự động (`Local Port = 0`), xem log stdout/stderr và PID trực tiếp ở ngăn kéo dưới.
+- 🔄 **Tự động kiểm tra & tải bản mới (Auto-Update)** — Tự chạy ngầm khi mở ứng dụng, tải sẵn gói cài đặt mới nhất từ GitHub Releases, xác minh checksum **SHA-256** và cài đặt + khởi động lại chỉ với 1 click.
 - 🪄 **Dán lệnh để tự động điền** — Dán nguyên chuỗi `ssh ...` hoặc `kubectl port-forward ...` và bấm **Phân tích lệnh** để tự động điền toàn bộ form.
 - 🔐 **Vault mã hóa AEAD ChaCha20-Poly1305** — Toàn bộ IP, username, mật khẩu và cấu hình được mã hóa chuẩn **RFC 8439** trước khi ghi ra `~/.config/jump-server/connections.json` (quyền `0600`), khóa chủ 256-bit lưu an toàn trong **macOS Keychain**.
 - 🔑 **Xác thực mật khẩu đa chặng không cần `sshpass`** — Tích hợp sẵn `SSH_ASKPASS` nội bộ, tự chuẩn hóa file Private Key (xử lý key dính 1 dòng, CRLF, `~/`), bật tương thích `ssh-rsa` và `IdentitiesOnly=yes` trên OpenSSH mới.

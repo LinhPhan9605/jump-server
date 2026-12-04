@@ -15,7 +15,6 @@ pub struct AppPalette {
     pub fg: Color32,
     pub muted: Color32,
     pub brand_amber: Color32,
-    pub brand_amber_dark: Color32,
 
     // Modal "Chỉnh sửa kết nối" dark navy colors (from reference screenshot 1)
     pub modal_bg: Color32,
@@ -46,7 +45,6 @@ impl AppPalette {
             fg: Color32::from_rgb(0xEC, 0xEE, 0xF2),
             muted: Color32::from_rgb(0x8E, 0x92, 0x9B),
             brand_amber: Color32::from_rgb(0xF5, 0x9E, 0x0B),
-            brand_amber_dark: Color32::from_rgb(0xD9, 0x77, 0x06),
 
             modal_bg: Color32::from_rgb(0x0F, 0x17, 0x2A),
             modal_card_bg: Color32::from_rgb(0x13, 0x1E, 0x33),
@@ -98,52 +96,6 @@ pub fn env_pill_colors(env: EnvironmentTag) -> (Color32, Color32) {
             Color32::from_rgb(0x86, 0xEF, 0xAC),
         ),
     }
-}
-
-/// Draws a TablePlus-inspired low-poly amber emblem for the left sidebar.
-pub fn paint_brand_logo(ui: &mut Ui, size: f32, palette: &AppPalette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let p = ui.painter();
-    let cx = rect.center().x;
-    let cy = rect.center().y;
-    let r = size * 0.44;
-
-    // Outer origami hexagon/bridge facets
-    let top = pos2(cx, cy - r);
-    let right_top = pos2(cx + r * 0.88, cy - r * 0.32);
-    let right_bot = pos2(cx + r * 0.68, cy + r * 0.72);
-    let bot = pos2(cx, cy + r * 0.96);
-    let left_bot = pos2(cx - r * 0.68, cy + r * 0.72);
-    let left_top = pos2(cx - r * 0.88, cy - r * 0.32);
-    let mid = pos2(cx, cy + r * 0.04);
-
-    p.add(egui::Shape::convex_polygon(
-        vec![top, right_top, mid, left_top],
-        Color32::from_rgb(0xFB, 0xBF, 0x24),
-        Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![left_top, mid, bot, left_bot],
-        palette.brand_amber,
-        Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![right_top, right_bot, bot, mid],
-        palette.brand_amber_dark,
-        Stroke::NONE,
-    ));
-
-    // Inner white tunnel arch accent
-    let arch_r = r * 0.32;
-    p.circle_stroke(
-        pos2(cx, cy + r * 0.08),
-        arch_r,
-        Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 220)),
-    );
-    p.line_segment(
-        [pos2(cx - arch_r * 1.45, cy + r * 0.08), pos2(cx + arch_r * 1.45, cy + r * 0.08)],
-        Stroke::new(2.5_f32, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 220)),
-    );
 }
 
 /// Draws a circular TablePlus-style service badge (`Ms`, `Pg`, `K8`, etc.).
