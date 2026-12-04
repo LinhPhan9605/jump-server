@@ -1,0 +1,19 @@
+[package]
+name = "jump-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "jump-server"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+jump-core.workspace = true
+jump-engine.workspace = true
+jump-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
