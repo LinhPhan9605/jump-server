@@ -441,6 +441,15 @@ impl JumpGuiApp {
                                         Some(format!("Đã copy 127.0.0.1:{local_port}"));
                                 }
                             }
+                            TunnelStatus::Starting => {
+                                icon_pill_badge(
+                                    ui,
+                                    IconKind::Clock,
+                                    "Đang kết nối lại...",
+                                    Color32::from_rgb(0x45, 0x2B, 0x0F),
+                                    palette.step1_amber,
+                                );
+                            }
                             TunnelStatus::Error { .. } => {
                                 icon_pill_badge(
                                     ui,
@@ -1545,12 +1554,11 @@ fn render_connection_row(
 
     let frame_resp = Frame::NONE
         .fill(fill)
-        .stroke(if status.is_active() {
-            Stroke::new(1.0_f32, Color32::from_rgb(0x1E, 0x5E, 0x3A))
-        } else if is_selected {
-            Stroke::new(1.0_f32, palette.border)
-        } else {
-            Stroke::NONE
+        .stroke(match status {
+            TunnelStatus::Running { .. } => Stroke::new(1.0_f32, Color32::from_rgb(0x1E, 0x5E, 0x3A)),
+            TunnelStatus::Starting => Stroke::new(1.0_f32, Color32::from_rgb(0xB4, 0x53, 0x09)),
+            _ if is_selected => Stroke::new(1.0_f32, palette.border),
+            _ => Stroke::NONE,
         })
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 9))
@@ -1583,6 +1591,15 @@ fn render_connection_row(
                                         &format!("Mở :{local_port}"),
                                         palette.ok_bg,
                                         palette.ok,
+                                    );
+                                }
+                                TunnelStatus::Starting => {
+                                    icon_pill_badge(
+                                        ui,
+                                        IconKind::Clock,
+                                        "Đang nối lại...",
+                                        Color32::from_rgb(0x45, 0x2B, 0x0F),
+                                        palette.step1_amber,
                                     );
                                 }
                                 TunnelStatus::Error { .. } => {

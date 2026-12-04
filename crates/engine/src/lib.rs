@@ -368,4 +368,117 @@ mod tests {
             assert!(!path.is_empty());
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn kubectl_tunnel_auto_reconnects_after_lost_connection_and_stops_cleanly() {
+        let marker = temp_config_path("k8s-reconnect-marker");
+        let _ = std::fs::remove_file(&marker);
+
+        let mut manager = TunnelManager::new();
+        manager.set_reconnect_base_delay(std::time::Duration::from_millis(50));
+
+        let profile = ConnectionProfile::sample_profiles().remove(1);
+        assert_eq!(
+            profile.protocol,
+            jump_core::ConnectionProtocol::KubectlPortForward
+        );
+
+        let script = format!(
+            "if [ ! -f '{m}' ]; then \
+               touch '{m}'; \
+               echo 'Forwarding from 127.0.0.1:5433 -> 5432'; \
+               sleep 0.05; \
+               echo 'error: lost connection to pod' >&2; \
+               exit 1; \
+             else \
+               echo 'Forwarding from 127.0.0.1:5433 -> 5432'; \
+               sleep 5; \
+             fi",
+            m = marker.display()
+        );
+        let spec = CommandSpec {
+            program: "sh".to_string(),
+            args: vec!["-c".to_string(), script],
+            working_dir: None,
+            resolved_local_port: 5433,
+            remote_endpoint: "pod/postgres-0:5432".to_string(),
+        };
+
+        let first = manager.spawn_with_spec(&profile, spec).expect("spawn k8s");
+        let first_pid = match first.status {
+            jump_core::TunnelStatus::Running { pid, .. } => pid,
+            other => panic!("expected Running on first spawn, got {other:?}"),
+        };
+
+        // Wait for first process to exit and trigger auto-reconnect into a new PID.
+        let mut saw_reconnecting = false;
+        let mut second_pid = None;
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            manager.poll_statuses();
+            match manager.status(&profile.id) {
+                jump_core::TunnelStatus::Starting => {
+                    saw_reconnecting = true;
+                }
+                jump_core::TunnelStatus::Running { pid, .. } if pid != first_pid => {
+                    second_pid = Some(pid);
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        assert!(saw_reconnecting, "expected Starting/reconnecting state");
+        assert!(
+            second_pid.is_some(),
+            "expected tunnel to auto-reconnect with a new PID; logs={:?}",
+            manager.logs(&profile.id)
+        );
+
+        assert!(manager.stop_tunnel(&profile.id).expect("stop reconnected"));
+        assert!(!manager.status(&profile.id).is_active());
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kubectl_tunnel_does_not_reconnect_on_fatal_not_found_error() {
+        let mut manager = TunnelManager::new();
+        manager.set_reconnect_base_delay(std::time::Duration::from_millis(50));
+
+        let profile = ConnectionProfile::sample_profiles().remove(1);
+        let spec = CommandSpec {
+            program: "sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "echo 'Error from server (NotFound): pods \"missing\" not found' >&2; sleep 0.05; exit 1"
+                    .to_string(),
+            ],
+            working_dir: None,
+            resolved_local_port: 5433,
+            remote_endpoint: "pod/missing:5432".to_string(),
+        };
+
+        manager.spawn_with_spec(&profile, spec).expect("spawn");
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            manager.poll_statuses();
+            if matches!(
+                manager.status(&profile.id),
+                jump_core::TunnelStatus::Error { .. }
+            ) {
+                break;
+            }
+        }
+
+        assert!(
+            matches!(
+                manager.status(&profile.id),
+                jump_core::TunnelStatus::Error { .. }
+            ),
+            "expected immediate Error on NotFound, got {:?}",
+            manager.status(&profile.id)
+        );
+    }
 }

@@ -4,17 +4,21 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command as ProcessCommand, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jump_core::{
     CommandSpec, ConnectionProfile, ConnectionProtocol, CoreResult, JumpError, TunnelStatus,
 };
 
 const MAX_LOG_LINES: usize = 250;
+const MAX_CONSECUTIVE_RECONNECTS: u32 = 10;
+const HEALTHY_UPTIME_FOR_RESET: Duration = Duration::from_secs(5);
+const DEFAULT_RECONNECT_BASE_DELAY: Duration = Duration::from_secs(1);
 #[cfg(unix)]
 static ASKPASS_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -31,6 +35,16 @@ pub struct TunnelSnapshot {
     pub log_lines: Vec<String>,
 }
 
+struct ReconnectState {
+    profile: ConnectionProfile,
+    spec: CommandSpec,
+    attempts: u32,
+    next_retry_at: Option<Instant>,
+    ever_established: bool,
+    last_spawned_at: Instant,
+    base_delay: Duration,
+}
+
 struct ManagedTunnel {
     connection_name: String,
     child: Option<Child>,
@@ -41,6 +55,8 @@ struct ManagedTunnel {
     started_unix_secs: Option<u64>,
     logs: Arc<Mutex<VecDeque<String>>>,
     temp_files: Vec<PathBuf>,
+    child_established: Arc<AtomicBool>,
+    reconnect: Option<ReconnectState>,
 }
 
 impl ManagedTunnel {
@@ -54,6 +70,7 @@ impl ManagedTunnel {
 /// Manages OS child processes for SSH tunnels and `kubectl port-forward` sessions.
 pub struct TunnelManager {
     tunnels: BTreeMap<String, ManagedTunnel>,
+    reconnect_base_delay: Duration,
 }
 
 impl Default for TunnelManager {
@@ -66,7 +83,13 @@ impl TunnelManager {
     pub fn new() -> Self {
         Self {
             tunnels: BTreeMap::new(),
+            reconnect_base_delay: DEFAULT_RECONNECT_BASE_DELAY,
         }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn set_reconnect_base_delay(&mut self, delay: Duration) {
+        self.reconnect_base_delay = delay;
     }
 
     /// Starts a port-forwarding tunnel for `profile`.
@@ -149,17 +172,37 @@ impl TunnelManager {
             ),
         );
 
+        let child_established = Arc::new(AtomicBool::new(false));
         if let Some(stdout) = child.stdout.take() {
-            spawn_log_reader(stdout, Arc::clone(&logs), "stdout");
+            spawn_log_reader(
+                stdout,
+                Arc::clone(&logs),
+                "stdout",
+                Some(Arc::clone(&child_established)),
+            );
         }
         if let Some(stderr) = child.stderr.take() {
-            spawn_log_reader(stderr, Arc::clone(&logs), "stderr");
+            spawn_log_reader(stderr, Arc::clone(&logs), "stderr", None);
         }
 
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .ok();
+
+        let reconnect = if profile.protocol == ConnectionProtocol::KubectlPortForward {
+            Some(ReconnectState {
+                profile: profile.clone(),
+                spec: spec.clone(),
+                attempts: 0,
+                next_retry_at: None,
+                ever_established: false,
+                last_spawned_at: Instant::now(),
+                base_delay: self.reconnect_base_delay,
+            })
+        } else {
+            None
+        };
 
         let managed = ManagedTunnel {
             connection_name: profile.name.clone(),
@@ -174,6 +217,8 @@ impl TunnelManager {
             started_unix_secs: now_secs,
             logs,
             temp_files: prepared.temp_files,
+            child_established,
+            reconnect,
         };
 
         let snap = snapshot_from(&profile.id, &managed);
@@ -187,10 +232,16 @@ impl TunnelManager {
             return Ok(false);
         };
 
+        let was_active = entry.status.is_active();
+        entry.reconnect = None;
+
         let mut stopped = false;
         if let Some(mut child) = entry.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+            stopped = true;
+        }
+        if stopped || was_active {
             stopped = true;
             push_log(
                 &entry.logs,
@@ -206,9 +257,15 @@ impl TunnelManager {
     pub fn stop_all(&mut self) -> usize {
         let mut count = 0usize;
         for entry in self.tunnels.values_mut() {
+            let was_active = entry.status.is_active();
+            entry.reconnect = None;
+            let mut had_child = false;
             if let Some(mut child) = entry.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
+                had_child = true;
+            }
+            if had_child || was_active {
                 push_log(
                     &entry.logs,
                     "[jump-server] Đã dừng tunnel (stop_all).".to_string(),
@@ -623,45 +680,235 @@ pub fn resolve_and_check_local_port(bind_addr: &str, requested_port: u16) -> Cor
 }
 
 fn poll_single_tunnel(entry: &mut ManagedTunnel) {
-    let Some(child) = entry.child.as_mut() else {
-        return;
-    };
-    match child.try_wait() {
-        Ok(Some(exit_status)) => {
-            entry.child = None;
-            entry.cleanup_temp_files();
-            if exit_status.success() {
-                push_log(
-                    &entry.logs,
-                    "[jump-server] Tiến trình tunnel đã kết thúc (exit 0).".to_string(),
-                );
-                entry.status = TunnelStatus::Stopped;
-            } else {
-                let last_err = last_error_hint(&entry.logs).unwrap_or_else(|| {
-                    format!("Tiến trình thoát với mã lỗi: {exit_status}")
-                });
-                push_log(
-                    &entry.logs,
-                    format!("[error] Tiến trình kết thúc bất thường ({exit_status})"),
-                );
-                entry.status = TunnelStatus::Error { message: last_err };
+    if let Some(child) = entry.child.as_mut() {
+        let established_now = entry.child_established.load(Ordering::Relaxed);
+        if let Some(rec) = entry.reconnect.as_mut() {
+            let uptime = rec.last_spawned_at.elapsed();
+            if established_now || uptime >= HEALTHY_UPTIME_FOR_RESET {
+                rec.ever_established = true;
+            }
+            if uptime >= HEALTHY_UPTIME_FOR_RESET && rec.attempts > 0 {
+                rec.attempts = 0;
             }
         }
-        Ok(None) => {}
-        Err(e) => {
-            entry.child = None;
-            entry.cleanup_temp_files();
-            let msg = format!("Lỗi kiểm tra tiến trình: {e}");
+
+        match child.try_wait() {
+            Ok(Some(exit_status)) => {
+                entry.child = None;
+                entry.cleanup_temp_files();
+
+                if let Some(rec) = entry.reconnect.as_mut()
+                    && should_auto_reconnect(rec, established_now, &entry.logs)
+                {
+                    rec.attempts = rec.attempts.saturating_add(1);
+                    let delay = reconnect_backoff_delay(rec.base_delay, rec.attempts);
+                    rec.next_retry_at = Some(Instant::now() + delay);
+                    entry.status = TunnelStatus::Starting;
+                    push_log(
+                        &entry.logs,
+                        format!(
+                            "[warn] Mất kết nối tới pod ({exit_status}) — tự động kết nối lại sau {}s (lần {}/{})...",
+                            delay.as_secs().max(1),
+                            rec.attempts,
+                            MAX_CONSECUTIVE_RECONNECTS
+                        ),
+                    );
+                    return;
+                }
+
+                if exit_status.success() {
+                    push_log(
+                        &entry.logs,
+                        "[jump-server] Tiến trình tunnel đã kết thúc (exit 0).".to_string(),
+                    );
+                    entry.status = TunnelStatus::Stopped;
+                } else {
+                    let last_err = last_error_hint(&entry.logs).unwrap_or_else(|| {
+                        format!("Tiến trình thoát với mã lỗi: {exit_status}")
+                    });
+                    push_log(
+                        &entry.logs,
+                        format!("[error] Tiến trình kết thúc bất thường ({exit_status})"),
+                    );
+                    entry.status = TunnelStatus::Error { message: last_err };
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                entry.child = None;
+                entry.cleanup_temp_files();
+                let msg = format!("Lỗi kiểm tra tiến trình: {e}");
+                push_log(&entry.logs, format!("[error] {msg}"));
+                entry.status = TunnelStatus::Error { message: msg };
+            }
+        }
+        return;
+    }
+
+    // No active child: check if a scheduled kubectl auto-reconnect is due.
+    let should_respawn = entry
+        .reconnect
+        .as_ref()
+        .and_then(|rec| rec.next_retry_at)
+        .is_some_and(|retry_at| Instant::now() >= retry_at);
+
+    if should_respawn {
+        attempt_reconnect(entry);
+    }
+}
+
+fn attempt_reconnect(entry: &mut ManagedTunnel) {
+    let Some(rec) = entry.reconnect.as_mut() else {
+        return;
+    };
+    rec.next_retry_at = None;
+
+    let prepared = match prepare_process_invocation(&rec.profile, &rec.spec, &entry.logs) {
+        Ok(p) => p,
+        Err(err) => {
+            let msg = format!("Không thể chuẩn bị kết nối lại: {err}");
             push_log(&entry.logs, format!("[error] {msg}"));
             entry.status = TunnelStatus::Error { message: msg };
+            return;
+        }
+    };
+
+    let augmented_path = build_augmented_path();
+    let resolved_program = resolve_executable(&prepared.program, &augmented_path);
+
+    let mut cmd = ProcessCommand::new(&resolved_program);
+    cmd.args(&prepared.args)
+        .env("PATH", &augmented_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if let Some(dir) = &rec.spec.working_dir {
+        cmd.current_dir(dir);
+    }
+    for (k, v) in prepared.env_vars {
+        cmd.env(k, v);
+    }
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            let pid = child.id();
+            let child_established = Arc::new(AtomicBool::new(false));
+            if let Some(stdout) = child.stdout.take() {
+                spawn_log_reader(
+                    stdout,
+                    Arc::clone(&entry.logs),
+                    "stdout",
+                    Some(Arc::clone(&child_established)),
+                );
+            }
+            if let Some(stderr) = child.stderr.take() {
+                spawn_log_reader(stderr, Arc::clone(&entry.logs), "stderr", None);
+            }
+
+            let local_port = rec.spec.resolved_local_port;
+            let bind = bind_display(&rec.profile).to_string();
+            let remote = rec.spec.remote_endpoint.clone();
+            rec.last_spawned_at = Instant::now();
+
+            entry.child = Some(child);
+            entry.child_established = child_established;
+            entry.temp_files = prepared.temp_files;
+            entry.status = TunnelStatus::Running { pid, local_port };
+            push_log(
+                &entry.logs,
+                format!(
+                    "[jump-server] Đã kết nối lại PID={pid} | Local {bind}:{local_port} -> {remote}"
+                ),
+            );
+        }
+        Err(e) => {
+            for path in prepared.temp_files {
+                let _ = fs::remove_file(path);
+            }
+            if rec.attempts < MAX_CONSECUTIVE_RECONNECTS {
+                rec.attempts = rec.attempts.saturating_add(1);
+                let delay = reconnect_backoff_delay(rec.base_delay, rec.attempts);
+                rec.next_retry_at = Some(Instant::now() + delay);
+                entry.status = TunnelStatus::Starting;
+                push_log(
+                    &entry.logs,
+                    format!(
+                        "[warn] Không thể khởi chạy lại '{}': {e} — thử lại sau {}s (lần {}/{})...",
+                        prepared.program,
+                        delay.as_secs().max(1),
+                        rec.attempts,
+                        MAX_CONSECUTIVE_RECONNECTS
+                    ),
+                );
+            } else {
+                let msg = format!("Không thể khởi chạy lại '{}': {e}", prepared.program);
+                push_log(&entry.logs, format!("[error] {msg}"));
+                entry.status = TunnelStatus::Error { message: msg };
+            }
         }
     }
+}
+
+fn reconnect_backoff_delay(base: Duration, attempt: u32) -> Duration {
+    let multiplier = attempt.clamp(1, 5);
+    base.saturating_mul(multiplier)
+}
+
+fn should_auto_reconnect(
+    rec: &ReconnectState,
+    child_established: bool,
+    logs: &Arc<Mutex<VecDeque<String>>>,
+) -> bool {
+    if rec.profile.protocol != ConnectionProtocol::KubectlPortForward {
+        return false;
+    }
+    if rec.attempts >= MAX_CONSECUTIVE_RECONNECTS {
+        return false;
+    }
+    if child_established || rec.ever_established {
+        return true;
+    }
+
+    let Ok(guard) = logs.lock() else {
+        return false;
+    };
+    let mut saw_transient = false;
+    for line in guard.iter().rev().take(12) {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("not found")
+            || lower.contains("notfound")
+            || lower.contains("forbidden")
+            || lower.contains("unauthorized")
+            || lower.contains("you must be logged in")
+            || lower.contains("unknown flag")
+            || lower.contains("unknown command")
+            || lower.contains("no such file or directory")
+        {
+            return false;
+        }
+        if lower.contains("forwarding from") || is_transient_kubectl_message(&lower) {
+            saw_transient = true;
+        }
+    }
+    saw_transient
+}
+
+fn is_transient_kubectl_message(lower: &str) -> bool {
+    lower.contains("lost connection to pod")
+        || lower.contains("connection reset by peer")
+        || lower.contains("error forwarding port")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("i/o timeout")
+        || lower.contains("unable to upgrade connection")
 }
 
 fn spawn_log_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     logs: Arc<Mutex<VecDeque<String>>>,
     stream_name: &'static str,
+    established_flag: Option<Arc<AtomicBool>>,
 ) {
     let _ = thread::Builder::new()
         .name(format!("jump-log-{stream_name}"))
@@ -675,6 +922,11 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(
                     Ok(_) => {
                         let trimmed = line.trim_end_matches(['\r', '\n']);
                         if !trimmed.is_empty() {
+                            if let Some(flag) = &established_flag
+                                && trimmed.contains("Forwarding from")
+                            {
+                                flag.store(true, Ordering::Relaxed);
+                            }
                             push_log(&logs, format!("[{stream_name}] {trimmed}"));
                         }
                     }
