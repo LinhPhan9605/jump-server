@@ -1531,7 +1531,63 @@ fn pick_file_dialog(prompt: &str) -> Option<String> {
         }
         None
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let home_ssh = std::env::var("HOME")
+            .map(|h| format!("{h}/.ssh/"))
+            .unwrap_or_else(|_| "/".to_string());
+        if let Ok(out) = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title",
+                prompt,
+                "--filename",
+                &home_ssh,
+            ])
+            .output()
+            && out.status.success()
+        {
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+        if let Ok(out) = std::process::Command::new("kdialog")
+            .args(["--getopenfilename", &home_ssh])
+            .output()
+            && out.status.success()
+        {
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Title = '{}'; \
+             $ssh = Join-Path $env:USERPROFILE '.ssh'; \
+             if (Test-Path $ssh) {{ $d.InitialDirectory = $ssh }}; \
+             if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
+            prompt.replace('\'', "''")
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .output()
+            .ok()?;
+        if output.status.success() {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = prompt;
         None

@@ -54,12 +54,31 @@ impl ConfigStore {
 
     /// Resolves the default user config path:
     /// - `$JUMP_SERVER_CONFIG` if set
-    /// - Otherwise `~/.config/jump-server/connections.json` (or `./.jump-server/connections.json` fallback)
+    /// - Windows: `%APPDATA%\jump-server\connections.json` (fallback `%USERPROFILE%\.config\jump-server\connections.json`)
+    /// - macOS / Linux: `~/.config/jump-server/connections.json`
     pub fn default_path() -> PathBuf {
         if let Ok(custom) = env::var("JUMP_SERVER_CONFIG")
             && !custom.trim().is_empty()
         {
             return PathBuf::from(custom);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(appdata) = env::var("APPDATA")
+                && !appdata.trim().is_empty()
+            {
+                return PathBuf::from(appdata)
+                    .join("jump-server")
+                    .join("connections.json");
+            }
+            if let Ok(profile) = env::var("USERPROFILE")
+                && !profile.trim().is_empty()
+            {
+                return PathBuf::from(profile)
+                    .join(".config")
+                    .join("jump-server")
+                    .join("connections.json");
+            }
         }
         if let Ok(home) = env::var("HOME")
             && !home.trim().is_empty()

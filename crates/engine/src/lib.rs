@@ -118,7 +118,9 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use jump_core::{CommandSpec, ConnectionProfile};
+    #[cfg(unix)]
+    use jump_core::CommandSpec;
+    use jump_core::ConnectionProfile;
 
     use super::*;
 
@@ -226,12 +228,12 @@ mod tests {
         assert!(port > 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn tunnel_manager_spawns_and_stops_process_cleanly() {
         let mut manager = TunnelManager::new();
         let profile = ConnectionProfile::sample_profiles().remove(0);
 
-        #[cfg(unix)]
         let spec = CommandSpec {
             program: "sleep".to_string(),
             args: vec!["5".to_string()],
@@ -240,17 +242,14 @@ mod tests {
             remote_endpoint: "127.0.0.1:3306".to_string(),
         };
 
-        #[cfg(unix)]
-        {
-            let snap = manager.spawn_with_spec(&profile, spec).expect("spawn");
-            assert!(snap.status.is_active());
-            assert_eq!(manager.active_count(), 1);
+        let snap = manager.spawn_with_spec(&profile, spec).expect("spawn");
+        assert!(snap.status.is_active());
+        assert_eq!(manager.active_count(), 1);
 
-            let stopped = manager.stop_tunnel(&profile.id).expect("stop");
-            assert!(stopped);
-            assert_eq!(manager.active_count(), 0);
-            assert!(!manager.status(&profile.id).is_active());
-        }
+        let stopped = manager.stop_tunnel(&profile.id).expect("stop");
+        assert!(stopped);
+        assert_eq!(manager.active_count(), 0);
+        assert!(!manager.status(&profile.id).is_active());
     }
 
     #[cfg(unix)]
@@ -287,9 +286,8 @@ mod tests {
         let _ = std::fs::remove_file(script);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn builds_self_cleaning_terminal_launcher_script() {
+    fn builds_per_hop_ssh_config_cross_platform() {
         let mut profile = ConnectionProfile::new_terminal_default("conn-term-1");
         profile.name = "Demo Server".to_string();
         profile.terminal.host = "10.0.1.30".to_string();
@@ -323,15 +321,18 @@ mod tests {
         assert!(cfg.contains("ConnectTimeout 15"));
         let _ = std::fs::remove_file(&cfg_path);
 
-        let spec = profile.build_command_spec(None).expect("spec");
-        let launcher =
-            terminal::build_unix_terminal_launcher_script(&profile, &spec.args).expect("launcher");
-        let content = std::fs::read_to_string(&launcher).expect("read launcher");
-        assert!(content.contains("SSH_ASKPASS_REQUIRE=force"));
-        assert!(content.contains("ssh -F "));
-        assert!(content.contains("jump_target"));
-        assert!(content.contains("trap 'rm -f"));
-        let _ = std::fs::remove_file(&launcher);
+        #[cfg(unix)]
+        {
+            let spec = profile.build_command_spec(None).expect("spec");
+            let launcher = terminal::build_unix_terminal_launcher_script(&profile, &spec.args)
+                .expect("launcher");
+            let content = std::fs::read_to_string(&launcher).expect("read launcher");
+            assert!(content.contains("SSH_ASKPASS_REQUIRE=force"));
+            assert!(content.contains("ssh -F "));
+            assert!(content.contains("jump_target"));
+            assert!(content.contains("trap 'rm -f"));
+            let _ = std::fs::remove_file(&launcher);
+        }
     }
 
     #[test]

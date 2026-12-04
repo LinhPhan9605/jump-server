@@ -2,7 +2,9 @@
 //! `#![forbid(unsafe_code)]` compliant, zero external dependencies, verified against official
 //! RFC 8439 Section 2.8.2 test vectors.
 
+#[cfg(unix)]
 use std::fs::File;
+#[cfg(unix)]
 use std::io::Read;
 
 use jump_core::{CoreResult, JumpError};
@@ -64,13 +66,31 @@ pub fn fill_random(buf: &mut [u8]) -> CoreResult<()> {
     {
         use std::collections::hash_map::RandomState;
         use std::hash::{BuildHasher, Hasher};
-        for chunk in buf.chunks_mut(8) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let mut seed_key = [0u8; KEY_LEN];
+        let mut seed_nonce = [0u8; NONCE_LEN];
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for chunk in seed_key.chunks_mut(8) {
             let mut hasher = RandomState::new().build_hasher();
             hasher.write_u32(std::process::id());
+            hasher.write_u128(nanos);
             let val = hasher.finish().to_le_bytes();
             let len = chunk.len();
             chunk.copy_from_slice(&val[..len]);
         }
+        for chunk in seed_nonce.chunks_mut(4) {
+            let mut hasher = RandomState::new().build_hasher();
+            hasher.write_u128(nanos);
+            let val = (hasher.finish() as u32).to_le_bytes();
+            let len = chunk.len();
+            chunk.copy_from_slice(&val[..len]);
+        }
+        let stream = chacha20_xor(&seed_key, 1, &seed_nonce, &vec![0u8; buf.len()]);
+        buf.copy_from_slice(&stream);
         Ok(())
     }
 }

@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command as ProcessCommand, Stdio};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -14,6 +15,7 @@ use jump_core::{
 };
 
 const MAX_LOG_LINES: usize = 250;
+#[cfg(unix)]
 static ASKPASS_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Immutable snapshot of a tunnel entry for UI/CLI rendering.
@@ -322,7 +324,6 @@ fn prepare_process_invocation(
         let target_pw = profile.ssh.effective_target_password();
         let needs_askpass = !jump_pw.is_empty() || !jump2_pw.is_empty() || !target_pw.is_empty();
 
-        #[cfg(unix)]
         {
             let hops = profile.ssh.active_jump_hops();
             let wd = if profile.ssh.working_dir.trim().is_empty() {
@@ -384,8 +385,13 @@ fn prepare_process_invocation(
 
         if needs_askpass {
             #[cfg(unix)]
-            {
-                let script_path = create_unix_askpass_script()?;
+            let askpass_opt = Some(create_unix_askpass_script()?);
+            #[cfg(target_os = "windows")]
+            let askpass_opt = Some(crate::terminal::create_windows_askpass_script()?);
+            #[cfg(not(any(unix, target_os = "windows")))]
+            let askpass_opt: Option<PathBuf> = None;
+
+            if let Some(script_path) = askpass_opt {
                 env_vars.push((
                     "SSH_ASKPASS".to_string(),
                     script_path.to_string_lossy().into_owned(),

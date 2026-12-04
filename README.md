@@ -6,6 +6,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-orange?logo=rust&logoColor=white" alt="Rust Edition 2024" />
   <img src="https://img.shields.io/badge/Platform-macOS-000000?logo=apple&logoColor=white" alt="Platform: macOS" />
+  <img src="https://img.shields.io/badge/Platform-Ubuntu%20%2F%20Linux-E95420?logo=ubuntu&logoColor=white" alt="Platform: Ubuntu / Linux" />
+  <img src="https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white" alt="Platform: Windows" />
   <img src="https://img.shields.io/badge/Vault-ChaCha20--Poly1305-16A34A?logo=letsencrypt&logoColor=white" alt="ChaCha20-Poly1305 Vault" />
   <img src="https://img.shields.io/badge/Safety-forbid(unsafe__code)-0284C7" alt="No Unsafe" />
   <img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" />
@@ -24,22 +26,33 @@
 
 ## 📥 Tải về & Cài đặt
 
-### ⚡ Cài đặt 1 dòng trên macOS (Khuyến nghị — không gặp cảnh báo Gatekeeper)
+### 🍎 macOS (1 dòng — không gặp cảnh báo Gatekeeper)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LinhPhan9605/jump-server/main/scripts/install.sh | bash
 ```
 
-Lệnh trên sẽ tự động tải bản mới nhất, cài `JumpServer.app` vào `/Applications`, cài `jump-server-cli` và mở ứng dụng ngay.
+### 🐧 Ubuntu / Linux (1 dòng)
 
-### 🍎 Tải file cài đặt thủ công cho macOS
+```bash
+curl -fsSL https://raw.githubusercontent.com/LinhPhan9605/jump-server/main/scripts/install-ubuntu.sh | bash
+```
 
-Tải bản cài đặt mới nhất tại trang **[GitHub Releases](https://github.com/LinhPhan9605/jump-server/releases/latest)** (hoặc tự đóng gói trực tiếp từ mã nguồn bên dưới):
+*(Hoặc cài trực tiếp bằng file `.deb`: `sudo apt install ./jump-server-ubuntu-amd64.deb`)*
 
-| Gói cài đặt | Định dạng | Cách cài |
+### 🪟 Windows 10 / 11
+
+Tải **`installer-windows-latest.zip`** bên dưới, giải nén rồi:
+- Chạy **`Install-JumpServer.ps1`** (*chuột phải ➔ Run with PowerShell*) để tự tạo shortcut Desktop / Start Menu và thêm `jump-server-cli` vào PATH, **hoặc**
+- Nhấn đúp trực tiếp **`jump-server.exe`** để chạy dạng Portable.
+
+### 📦 Bảng tải file cài đặt trực tiếp ([GitHub Releases](https://github.com/LinhPhan9605/jump-server/releases/latest))
+
+| Hệ điều hành | Gói cài đặt | Ghi chú |
 | :--- | :--- | :--- |
-| **[`installer-macos-latest.zip`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/installer-macos-latest.zip)** | `.zip` (~4.4 MB) | Giải nén ➔ Nhấn đúp **`Install JumpServer.command`** để tự cài `JumpServer.app` vào `/Applications` và liên kết `jump-server-cli` |
-| **[`JumpServer.dmg`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/JumpServer.dmg)** | `.dmg` (~4.8 MB) | Mở file `.dmg` ➔ Kéo thả **`JumpServer.app`** vào thư mục **`Applications`** |
+| **macOS** | **[`installer-macos-latest.zip`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/installer-macos-latest.zip)** · **[`JumpServer.dmg`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/JumpServer.dmg)** | Giải nén chạy `Install JumpServer.command` hoặc kéo thả từ `.dmg` |
+| **Ubuntu / Linux** | **[`jump-server-ubuntu-amd64.deb`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/jump-server-ubuntu-amd64.deb)** · **[`installer-ubuntu-latest.tar.gz`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/installer-ubuntu-latest.tar.gz)** | Cài `.deb` hoặc giải nén chạy `./install.sh` |
+| **Windows 10/11** | **[`installer-windows-latest.zip`](https://github.com/LinhPhan9605/jump-server/releases/latest/download/installer-windows-latest.zip)** | Giải nén chạy `Install-JumpServer.ps1` hoặc `jump-server.exe` |
 
 <details>
 <summary><b>⚠️ Lưu ý lần mở đầu tiên trên macOS (Gatekeeper / Quarantine)</b></summary>

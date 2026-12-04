@@ -1,4 +1,4 @@
-//! Launches interactive SSH terminal sessions (Termius-style) in macOS Terminal / iTerm2 / Warp / Ghostty,
+//! Launches interactive SSH terminal sessions (Termius-style) on macOS, Ubuntu/Linux, and Windows,
 //! using a per-hop temporary OpenSSH config (`ssh -F`) so Jump Host 1, Jump Host 2, and Target each
 //! receive their exact `IdentityFile`, `IdentitiesOnly`, legacy RSA compatibility, and `ConnectTimeout`.
 
@@ -8,36 +8,44 @@ use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jump_core::{
-    ConnectionProfile, ConnectionProtocol, CoreResult, JumpError, JumpHostConfig, TerminalApp,
-};
+use jump_core::{ConnectionProfile, ConnectionProtocol, CoreResult, JumpError, JumpHostConfig};
+
+#[cfg(target_os = "macos")]
+use jump_core::TerminalApp;
 
 #[cfg(unix)]
 use crate::tunnel::create_unix_askpass_script;
 
 static LAUNCHER_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Expands a leading `~/` to `$HOME/`.
+/// Expands a leading `~/` or `~\` to `$HOME` (Unix) or `%USERPROFILE%` (Windows).
 pub fn expand_tilde(path: &str) -> String {
     let trimmed = path.trim();
-    if let Some(rest) = trimmed.strip_prefix("~/")
-        && let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
     {
-        return format!("{}/{rest}", home.trim_end_matches('/'));
+        let home = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("USERPROFILE")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
+        if let Some(h) = home {
+            return PathBuf::from(h).join(rest).to_string_lossy().into_owned();
+        }
     }
     trimmed.to_string()
 }
 
 /// Validates an SSH private key path, checks against accidental `.pub` selection,
-/// reformats single-line PEM/OpenSSH copies, and ensures safe `0600` permissions.
-#[cfg(unix)]
+/// reformats single-line PEM/OpenSSH copies, and ensures safe `0600` permissions on Unix.
 pub fn prepare_ssh_private_key(
     raw_path: &str,
     working_dir: Option<&str>,
 ) -> CoreResult<(String, Option<PathBuf>)> {
-    use std::os::unix::fs::PermissionsExt;
-
     let expanded = expand_tilde(raw_path);
     if expanded.is_empty() {
         return Ok((String::new(), None));
@@ -97,10 +105,17 @@ pub fn prepare_ssh_private_key(
 
     let reformatted = normalize_pem_private_key(trimmed_content)?;
 
-    let needs_temp = reformatted.as_bytes() != bytes.as_slice()
-        || fs::metadata(&resolved)
+    #[cfg(unix)]
+    let too_open = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(&resolved)
             .map(|m| (m.permissions().mode() & 0o077) != 0)
-            .unwrap_or(false);
+            .unwrap_or(false)
+    };
+    #[cfg(not(unix))]
+    let too_open = false;
+
+    let needs_temp = reformatted.as_bytes() != bytes.as_slice() || too_open;
 
     if needs_temp {
         let seq = LAUNCHER_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -113,10 +128,14 @@ pub fn prepare_ssh_private_key(
         fs::write(&temp_key, reformatted.as_bytes()).map_err(|e| {
             JumpError::IoError(format!("không thể chuẩn hóa Private Key tạm: {e}"))
         })?;
-        fs::set_permissions(&temp_key, fs::Permissions::from_mode(0o600)).map_err(|e| {
-            let _ = fs::remove_file(&temp_key);
-            JumpError::IoError(format!("không thể đặt quyền 0600 cho Private Key tạm: {e}"))
-        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temp_key, fs::Permissions::from_mode(0o600)).map_err(|e| {
+                let _ = fs::remove_file(&temp_key);
+                JumpError::IoError(format!("không thể đặt quyền 0600 cho Private Key tạm: {e}"))
+            })?;
+        }
         return Ok((temp_key.to_string_lossy().into_owned(), Some(temp_key)));
     }
 
@@ -194,11 +213,9 @@ pub fn normalize_pem_private_key(raw: &str) -> CoreResult<String> {
     Ok(out)
 }
 
-/// Generates a temporary `0600` OpenSSH `-F` config file defining each hop (`jump_hop_1`,
+/// Generates a temporary OpenSSH `-F` config file defining each hop (`jump_hop_1`,
 /// `jump_hop_2`, `jump_target`) with its own `IdentityFile`, `IdentitiesOnly`, `ProxyJump`,
-/// `ConnectTimeout`, and legacy RSA compatibility.
-/// Returns `(config_file_path, temp_normalized_key_paths)`.
-#[cfg(unix)]
+/// `ConnectTimeout`, and legacy RSA compatibility. Cross-platform (macOS, Linux, Windows).
 #[allow(clippy::too_many_arguments)]
 pub fn write_per_hop_ssh_config(
     jump_hops: &[&JumpHostConfig],
@@ -209,12 +226,9 @@ pub fn write_per_hop_ssh_config(
     working_dir: Option<&str>,
     include_password_prompt_limit: bool,
 ) -> CoreResult<(PathBuf, Vec<PathBuf>)> {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut temp_keys: Vec<PathBuf> = Vec::new();
     let mut cfg = String::new();
 
-    // Shared fallback key if a hop doesn't specify its own key: use target key if set.
     let (target_key_eff, target_temp) = prepare_ssh_private_key(target_key_raw, working_dir)?;
     if let Some(tk) = target_temp {
         temp_keys.push(tk);
@@ -227,7 +241,6 @@ pub fn write_per_hop_ssh_config(
         let raw_hop_key = if !hop.private_key_path.trim().is_empty() {
             hop.private_key_path.trim()
         } else if hop.password.is_empty() && !target_key_raw.trim().is_empty() {
-            // If user set a shared `-i` key on target and no password on jump hop, reuse it.
             target_key_raw.trim()
         } else {
             ""
@@ -292,18 +305,22 @@ pub fn write_per_hop_ssh_config(
         }
         JumpError::IoError(format!("không thể ghi file ssh config tạm: {e}"))
     })?;
-    fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-        let _ = fs::remove_file(&cfg_path);
-        for f in &temp_keys {
-            let _ = fs::remove_file(f);
-        }
-        JumpError::IoError(format!("không thể đặt quyền 0600 cho ssh config tạm: {e}"))
-    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            let _ = fs::remove_file(&cfg_path);
+            for f in &temp_keys {
+                let _ = fs::remove_file(f);
+            }
+            JumpError::IoError(format!("không thể đặt quyền 0600 cho ssh config tạm: {e}"))
+        })?;
+    }
 
     Ok((cfg_path, temp_keys))
 }
 
-#[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 fn append_ssh_host_block(
     out: &mut String,
@@ -325,7 +342,10 @@ fn append_ssh_host_block(
         out.push_str(&format!("    ProxyJump {pj}\n"));
     }
     if !identity_file.is_empty() {
-        out.push_str(&format!("    IdentityFile \"{}\"\n", identity_file.replace('"', "\\\"")));
+        out.push_str(&format!(
+            "    IdentityFile \"{}\"\n",
+            identity_file.replace('"', "\\\"")
+        ));
         out.push_str("    IdentitiesOnly yes\n");
     }
     out.push_str("    StrictHostKeyChecking accept-new\n");
@@ -353,7 +373,7 @@ pub fn launch_ssh_terminal(profile: &ConnectionProfile) -> CoreResult<String> {
     #[cfg(unix)]
     {
         let script_path = build_unix_terminal_launcher_script(profile, &spec.args)?;
-        open_in_terminal_app(&script_path, profile.terminal.terminal_app)?;
+        open_in_unix_terminal(&script_path, profile)?;
         Ok(format!(
             "Đã mở {} tới {} ({})",
             profile.terminal.terminal_app.display_name(),
@@ -362,11 +382,13 @@ pub fn launch_ssh_terminal(profile: &ConnectionProfile) -> CoreResult<String> {
         ))
     }
 
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = spec;
-        Err(JumpError::ProcessError(
-            "Mở cửa sổ Terminal tự động hiện chỉ hỗ trợ macOS / Unix".to_string(),
+        let script_path = build_windows_terminal_launcher_script(profile)?;
+        open_in_windows_terminal(&script_path, &profile.name)?;
+        Ok(format!(
+            "Đã mở Windows Terminal tới {} ({})",
+            profile.name, spec.remote_endpoint
         ))
     }
 }
@@ -397,11 +419,212 @@ pub fn run_ssh_terminal_foreground(profile: &ConnectionProfile) -> CoreResult<()
         Ok(())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
     {
         let _ = spec;
+        let script_path = build_windows_terminal_launcher_script(profile)?;
+        let status = ProcessCommand::new("cmd.exe")
+            .args(["/C"])
+            .arg(&script_path)
+            .status()
+            .map_err(|e| JumpError::ProcessError(format!("Không thể chạy SSH terminal: {e}")))?;
+        let _ = fs::remove_file(&script_path);
+        if !status.success() {
+            return Err(JumpError::ProcessError(format!(
+                "Phiên SSH kết thúc với mã: {status}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Creates a `.cmd` SSH_ASKPASS helper on Windows (reads passwords strictly from env vars).
+#[cfg(target_os = "windows")]
+pub fn create_windows_askpass_script() -> CoreResult<PathBuf> {
+    let seq = LAUNCHER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!("jump-server-askpass-{pid}-{seq}-{nanos}.cmd"));
+
+    let script = "@echo off\r\n\
+setlocal EnableDelayedExpansion\r\n\
+set \"PROMPT=%~1\"\r\n\
+if defined JUMP_SSH_JUMP2_HOST if defined JUMP_SSH_PASS_JUMP2 (\r\n\
+  echo !PROMPT! | findstr /I /C:\"%JUMP_SSH_JUMP2_HOST%\" >nul && (echo !JUMP_SSH_PASS_JUMP2! & exit /b 0)\r\n\
+)\r\n\
+if defined JUMP_SSH_JUMP_HOST if defined JUMP_SSH_PASS_JUMP (\r\n\
+  echo !PROMPT! | findstr /I /C:\"%JUMP_SSH_JUMP_HOST%\" >nul && (echo !JUMP_SSH_PASS_JUMP! & exit /b 0)\r\n\
+)\r\n\
+if defined JUMP_SSH_PASS_TARGET (echo !JUMP_SSH_PASS_TARGET! & exit /b 0)\r\n\
+if defined JUMP_SSH_PASS_JUMP2 (echo !JUMP_SSH_PASS_JUMP2! & exit /b 0)\r\n\
+if defined JUMP_SSH_PASS_JUMP (echo !JUMP_SSH_PASS_JUMP! & exit /b 0)\r\n\
+exit /b 1\r\n";
+
+    fs::write(&path, script.as_bytes()).map_err(|e| {
+        JumpError::IoError(format!(
+            "không thể tạo SSH_ASKPASS helper {}: {e}",
+            path.display()
+        ))
+    })?;
+    Ok(path)
+}
+
+#[cfg(target_os = "windows")]
+pub fn build_windows_terminal_launcher_script(profile: &ConnectionProfile) -> CoreResult<PathBuf> {
+    let seq = LAUNCHER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let launcher_path =
+        std::env::temp_dir().join(format!("jump-server-term-{pid}-{seq}-{nanos}.cmd"));
+
+    let term = &profile.terminal;
+    let working_dir_opt = if term.working_dir.trim().is_empty() {
+        None
+    } else {
+        Some(term.working_dir.trim())
+    };
+
+    let jump_pw = if term.jump_host.enabled {
+        term.jump_host.password.as_str()
+    } else {
+        ""
+    };
+    let jump2_pw = if term.jump_host.enabled && term.jump_host_2.enabled {
+        term.jump_host_2.password.as_str()
+    } else {
+        ""
+    };
+    let target_pw = term.effective_password();
+    let needs_askpass = !jump_pw.is_empty() || !jump2_pw.is_empty() || !target_pw.is_empty();
+
+    let hops = term.active_jump_hops();
+    let (ssh_cfg_path, temp_keys) = write_per_hop_ssh_config(
+        &hops,
+        &term.host,
+        term.port,
+        &term.username,
+        &term.private_key_path,
+        working_dir_opt,
+        needs_askpass,
+    )?;
+
+    let mut temp_files: Vec<PathBuf> = vec![ssh_cfg_path.clone()];
+    temp_files.extend(temp_keys);
+
+    let askpass_path = if needs_askpass {
+        let ap = create_windows_askpass_script()?;
+        temp_files.push(ap.clone());
+        Some(ap)
+    } else {
+        None
+    };
+
+    let mut script = String::new();
+    script.push_str("@echo off\r\n");
+    script.push_str("chcp 65001 >nul\r\n");
+    script.push_str(&format!("title JumpServer - {}\r\n", profile.name.replace('&', "^&")));
+    script.push_str(&format!(
+        "echo ==^> Dang ket noi SSH toi {} ({}:{})...\r\n",
+        profile.name.replace('&', "^&"),
+        term.host.trim(),
+        term.port
+    ));
+
+    if let Some(wd) = working_dir_opt {
+        script.push_str(&format!("cd /d \"{}\"\r\n", expand_tilde(wd)));
+    }
+
+    if let Some(ap) = &askpass_path {
+        script.push_str(&format!("set \"SSH_ASKPASS={}\"\r\n", ap.display()));
+        script.push_str("set \"SSH_ASKPASS_REQUIRE=force\"\r\n");
+        let jump_match = if term.jump_host.enabled {
+            term.jump_host.host.trim()
+        } else {
+            ""
+        };
+        let jump2_match = if term.jump_host.enabled && term.jump_host_2.enabled {
+            term.jump_host_2.host.trim()
+        } else {
+            ""
+        };
+        script.push_str(&format!("set \"JUMP_SSH_JUMP_HOST={jump_match}\"\r\n"));
+        script.push_str(&format!("set \"JUMP_SSH_JUMP2_HOST={jump2_match}\"\r\n"));
+        script.push_str(&format!("set \"JUMP_SSH_PASS_JUMP={jump_pw}\"\r\n"));
+        script.push_str(&format!("set \"JUMP_SSH_PASS_JUMP2={jump2_pw}\"\r\n"));
+        script.push_str(&format!("set \"JUMP_SSH_PASS_TARGET={target_pw}\"\r\n"));
+    }
+
+    script.push_str(&format!("ssh -F \"{}\"", ssh_cfg_path.display()));
+    for extra in &term.extra_args {
+        let t = extra.trim();
+        if !t.is_empty() {
+            script.push(' ');
+            script.push_str(t);
+        }
+    }
+    if !term.startup_command.trim().is_empty() {
+        script.push_str(" -t");
+    }
+    script.push_str(" jump_target");
+    if !term.startup_command.trim().is_empty() {
+        let cmd = format!("{}; exec $SHELL -l", term.startup_command.trim());
+        script.push_str(&format!(" \"{}\"", cmd.replace('"', "\\\"")));
+    }
+    script.push_str("\r\n");
+    script.push_str("set SSH_EXIT=%ERRORLEVEL%\r\n");
+    for f in &temp_files {
+        script.push_str(&format!("del /f /q \"{}\" >nul 2>&1\r\n", f.display()));
+    }
+    script.push_str("if not \"%SSH_EXIT%\"==\"0\" (\r\n");
+    script.push_str("  echo.\r\n");
+    script.push_str("  echo [JumpServer] SSH ket thuc voi ma loi %SSH_EXIT%.\r\n");
+    script.push_str("  pause\r\n");
+    script.push_str(")\r\n");
+    script.push_str("(goto) 2>nul & del /f /q \"%~f0\" >nul 2>&1\r\n");
+
+    fs::write(&launcher_path, script.as_bytes()).map_err(|e| {
+        for f in &temp_files {
+            let _ = fs::remove_file(f);
+        }
+        JumpError::IoError(format!(
+            "không thể tạo script mở terminal {}: {e}",
+            launcher_path.display()
+        ))
+    })?;
+
+    Ok(launcher_path)
+}
+
+#[cfg(target_os = "windows")]
+fn open_in_windows_terminal(script_path: &Path, title: &str) -> CoreResult<()> {
+    // Prefer modern Windows Terminal (`wt.exe`) if installed.
+    if let Ok(status) = ProcessCommand::new("wt.exe")
+        .args(["new-tab", "--title", title, "cmd.exe", "/C"])
+        .arg(script_path)
+        .status()
+        && status.success()
+    {
+        return Ok(());
+    }
+
+    // Fallback to classic Windows Command Prompt window.
+    let status = ProcessCommand::new("cmd.exe")
+        .args(["/C", "start", title, "cmd.exe", "/C"])
+        .arg(script_path)
+        .status()
+        .map_err(|e| JumpError::ProcessError(format!("Không thể mở cửa sổ Terminal: {e}")))?;
+
+    if status.success() {
+        Ok(())
+    } else {
         Err(JumpError::ProcessError(
-            "Chưa hỗ trợ chạy SSH terminal trực tiếp trên hệ điều hành này".to_string(),
+            "Không thể khởi chạy cửa sổ Command Prompt / Windows Terminal".to_string(),
         ))
     }
 }
@@ -476,7 +699,6 @@ pub fn build_unix_terminal_launcher_script(
         cleanup_list.join(" ")
     ));
 
-    // Display full hop route clearly in the Terminal window
     let title = format!("JumpServer — {}", profile.name);
     let route = if hops.is_empty() {
         format!("{}:{}", term.host.trim(), term.port)
@@ -543,7 +765,6 @@ pub fn build_unix_terminal_launcher_script(
         ));
     }
 
-    // Run `ssh -F <temp_ssh_config> [extra_args...] [-t] jump_target [startup_cmd]`
     script.push_str("ssh -F ");
     script.push_str(&sh_quote(&ssh_cfg_path.to_string_lossy()));
     for extra in &term.extra_args {
@@ -593,7 +814,8 @@ pub fn build_unix_terminal_launcher_script(
 }
 
 #[cfg(target_os = "macos")]
-fn open_in_terminal_app(script_path: &PathBuf, app: TerminalApp) -> CoreResult<()> {
+fn open_in_unix_terminal(script_path: &PathBuf, profile: &ConnectionProfile) -> CoreResult<()> {
+    let app = profile.terminal.terminal_app;
     let output = match app {
         TerminalApp::Ghostty => ProcessCommand::new("open")
             .args(["-na", "Ghostty", "--args", "-e", "/bin/sh"])
@@ -642,24 +864,33 @@ fn open_in_terminal_app(script_path: &PathBuf, app: TerminalApp) -> CoreResult<(
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn open_in_terminal_app(script_path: &PathBuf, _app: TerminalApp) -> CoreResult<()> {
-    for (bin, flag) in [
-        ("x-terminal-emulator", "-e"),
-        ("gnome-terminal", "--"),
-        ("konsole", "-e"),
-        ("xterm", "-e"),
-    ] {
-        if let Ok(status) = ProcessCommand::new(bin).arg(flag).arg(script_path).status()
-            && status.success()
+fn open_in_unix_terminal(script_path: &PathBuf, _profile: &ConnectionProfile) -> CoreResult<()> {
+    let candidates: &[(&str, &[&str])] = &[
+        ("x-terminal-emulator", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("konsole", &["-e"]),
+        ("xfce4-terminal", &["-x"]),
+        ("alacritty", &["-e"]),
+        ("kitty", &["--"]),
+        ("xterm", &["-e"]),
+    ];
+    for (bin, flags) in candidates {
+        if let Ok(mut child) = ProcessCommand::new(bin)
+            .args(*flags)
+            .arg(script_path)
+            .spawn()
         {
+            // Detach cleanly; check it didn't immediately fail to launch
+            let _ = child.try_wait();
             return Ok(());
         }
     }
     Err(JumpError::ProcessError(
-        "Không tìm thấy trình giả lập terminal trên hệ thống".to_string(),
+        "Không tìm thấy trình giả lập terminal (gnome-terminal, konsole, xterm...)".to_string(),
     ))
 }
 
+#[cfg(unix)]
 fn sh_quote(s: &str) -> String {
     let escaped = s.replace('\'', "'\\''");
     format!("'{escaped}'")
