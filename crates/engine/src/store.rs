@@ -39,16 +39,19 @@ struct EncryptedVaultEnvelope {
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     path: PathBuf,
+    #[cfg(target_os = "macos")]
     use_system_keychain: bool,
 }
 
 impl ConfigStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let is_default = path == Self::default_path();
+        #[cfg(target_os = "macos")]
+        let use_system_keychain = path == Self::default_path();
         Self {
             path,
-            use_system_keychain: is_default && cfg!(target_os = "macos"),
+            #[cfg(target_os = "macos")]
+            use_system_keychain,
         }
     }
 

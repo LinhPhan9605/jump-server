@@ -32,11 +32,11 @@ if [[ ! -f "$ROOT_DIR/assets/AppIcon.icns" ]]; then
 fi
 
 echo "==> [2/5] Building release binaries (jump-server & jump-server-cli)..."
-CARGO_FLAGS=()
 if [[ "${JUMP_SERVER_OFFLINE:-0}" == "1" ]]; then
-  CARGO_FLAGS+=(--offline)
+  cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release --offline -p jump-server -p jump-server-cli
+else
+  cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p jump-server -p jump-server-cli
 fi
-cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release "${CARGO_FLAGS[@]}" -p jump-server -p jump-server-cli
 
 echo "==> [3/5] Assembling ${APP_NAME}.app bundle..."
 rm -rf "$APP_BUNDLE" "$STAGE_DIR" "$DIST_DIR/JumpServer.dmg" "$DIST_DIR/installer-macos-latest.zip"

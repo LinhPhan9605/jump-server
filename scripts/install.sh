@@ -26,7 +26,7 @@ curl -fSL "$ZIP_URL" -o "$TMP_DIR/installer-macos-latest.zip"
 echo "-> Đang giải nén..."
 ditto -x -k "$TMP_DIR/installer-macos-latest.zip" "$TMP_DIR/extracted"
 
-SRC_APP="$(find "$TMP_DIR/extracted" -maxdepth 3 -name "JumpServer.app" -type d | head -n 1)"
+SRC_APP="$(find "$TMP_DIR/extracted" -maxdepth 3 -name "JumpServer.app" -type d | sed -n '1p')"
 if [[ -z "$SRC_APP" || ! -d "$SRC_APP" ]]; then
   echo "Lỗi: Không tìm thấy JumpServer.app trong gói cài đặt." >&2
   exit 1
