@@ -109,9 +109,12 @@ impl TunnelManager {
         push_log(&logs, format!("[jump-server] Thực thi: {preview}"));
 
         let prepared = prepare_process_invocation(profile, &spec, &logs)?;
+        let augmented_path = build_augmented_path();
+        let resolved_program = resolve_executable(&prepared.program, &augmented_path);
 
-        let mut cmd = ProcessCommand::new(&prepared.program);
+        let mut cmd = ProcessCommand::new(&resolved_program);
         cmd.args(&prepared.args)
+            .env("PATH", &augmented_path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -310,6 +313,20 @@ fn prepare_process_invocation(
     let mut args = spec.args.clone();
     let mut temp_files: Vec<PathBuf> = Vec::new();
 
+    if profile.protocol == ConnectionProtocol::KubectlPortForward && spec.program == "kubectl" {
+        let mut idx = 0;
+        while idx < args.len() {
+            if args[idx] == "--kubeconfig"
+                && let Some(val) = args.get_mut(idx + 1)
+            {
+                *val = crate::terminal::expand_tilde(val);
+                idx += 2;
+                continue;
+            }
+            idx += 1;
+        }
+    }
+
     if profile.protocol == ConnectionProtocol::SshTunnel && spec.program == "ssh" {
         let jump_pw = if profile.ssh.jump_host.enabled {
             profile.ssh.jump_host.password.as_str()
@@ -492,6 +509,96 @@ exit 1\n";
         ))
     })?;
     Ok(path)
+}
+
+/// Builds an augmented `PATH` so GUI bundles launched from macOS Finder/Dock (which only inherit
+/// `/usr/bin:/bin:/usr/sbin:/sbin`), Ubuntu desktop launchers, and Windows can always locate
+/// `kubectl`, `ssh`, Homebrew binaries, Docker/OrbStack/Rancher Desktop, and cloud auth plugins.
+pub fn build_augmented_path() -> String {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+
+    let mut extra: Vec<PathBuf> = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    {
+        extra.push(PathBuf::from("/opt/homebrew/bin"));
+        extra.push(PathBuf::from("/opt/homebrew/sbin"));
+        extra.push(PathBuf::from("/usr/local/bin"));
+        extra.push(PathBuf::from("/usr/local/sbin"));
+        extra.push(PathBuf::from("/opt/homebrew/share/google-cloud-sdk/bin"));
+        extra.push(PathBuf::from("/Applications/Docker.app/Contents/Resources/bin"));
+        if let Ok(home) = std::env::var("HOME") {
+            let h = PathBuf::from(home);
+            extra.push(h.join(".rd/bin"));
+            extra.push(h.join(".orbstack/bin"));
+            extra.push(h.join(".local/bin"));
+            extra.push(h.join("bin"));
+            extra.push(h.join("google-cloud-sdk/bin"));
+            extra.push(h.join(".krew/bin"));
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        extra.push(PathBuf::from("/usr/local/bin"));
+        extra.push(PathBuf::from("/snap/bin"));
+        if let Ok(home) = std::env::var("HOME") {
+            let h = PathBuf::from(home);
+            extra.push(h.join(".local/bin"));
+            extra.push(h.join("bin"));
+            extra.push(h.join(".krew/bin"));
+            extra.push(h.join("google-cloud-sdk/bin"));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            extra.push(PathBuf::from(&pf).join("Docker\\Docker\\resources\\bin"));
+            extra.push(PathBuf::from(&pf).join("OpenSSH"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            extra.push(PathBuf::from(local).join("Microsoft\\WinGet\\Links"));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let h = PathBuf::from(profile);
+            extra.push(h.join("scoop\\shims"));
+            extra.push(h.join(".kube"));
+        }
+    }
+
+    for candidate in extra {
+        if !dirs.iter().any(|d| d == &candidate) {
+            dirs.push(candidate);
+        }
+    }
+
+    std::env::join_paths(dirs)
+        .map(|os| os.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+}
+
+/// Resolves a bare binary name (like `kubectl` or `ssh`) against `augmented_path`.
+pub fn resolve_executable(program: &str, augmented_path: &str) -> String {
+    if program.contains('/') || program.contains('\\') {
+        return program.to_string();
+    }
+    for dir in std::env::split_paths(augmented_path) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let with_exe = dir.join(format!("{program}.exe"));
+            if with_exe.is_file() {
+                return with_exe.to_string_lossy().into_owned();
+            }
+        }
+    }
+    program.to_string()
 }
 
 /// Checks if a local port is available, or allocates an ephemeral free port when `requested_port == 0`.

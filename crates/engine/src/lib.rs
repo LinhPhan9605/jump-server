@@ -349,4 +349,23 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn augmented_path_includes_platform_tool_directories() {
+        let path = tunnel::build_augmented_path();
+        #[cfg(target_os = "macos")]
+        {
+            assert!(path.contains("/opt/homebrew/bin"));
+            assert!(path.contains("/usr/local/bin"));
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            assert!(path.contains("/usr/local/bin"));
+            assert!(path.contains("/snap/bin"));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(!path.is_empty());
+        }
+    }
 }
