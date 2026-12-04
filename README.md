@@ -24,7 +24,15 @@
 
 ## 📥 Tải về & Cài đặt
 
-### 🍎 Tải file cài đặt cho macOS (Khuyến nghị)
+### ⚡ Cài đặt 1 dòng trên macOS (Khuyến nghị — không gặp cảnh báo Gatekeeper)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LinhPhan9605/jump-server/main/scripts/install.sh | bash
+```
+
+Lệnh trên sẽ tự động tải bản mới nhất, cài `JumpServer.app` vào `/Applications`, cài `jump-server-cli` và mở ứng dụng ngay.
+
+### 🍎 Tải file cài đặt thủ công cho macOS
 
 Tải bản cài đặt mới nhất tại trang **[GitHub Releases](https://github.com/LinhPhan9605/jump-server/releases/latest)** (hoặc tự đóng gói trực tiếp từ mã nguồn bên dưới):
 
