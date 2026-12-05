@@ -10,7 +10,7 @@ pub use editor_form::ConnectionEditorForm;
 use std::path::Path;
 
 use jump_core::{
-    ConnectionProfile, ConnectionProtocol, CoreResult, EnvironmentTag, JumpError,
+    AppLanguage, ConnectionProfile, ConnectionProtocol, CoreResult, EnvironmentTag, JumpError,
     JumpWorkspaceState, TunnelStatus, parse_quick_connect,
 };
 use jump_engine::{
@@ -72,6 +72,17 @@ impl JumpAppShell {
 
     pub fn open_default() -> CoreResult<Self> {
         Self::open(ConfigStore::default_path())
+    }
+
+    pub fn language(&self) -> AppLanguage {
+        self.state.language
+    }
+
+    pub fn set_language(&mut self, lang: AppLanguage) {
+        if self.state.language != lang {
+            self.state.language = lang;
+            let _ = self.store.save(&self.state);
+        }
     }
 
     pub fn filtered_connections(&self) -> Vec<&ConnectionProfile> {

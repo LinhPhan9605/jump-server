@@ -9,6 +9,7 @@ pub struct AppPalette {
     pub sidebar_bg: Color32,
     pub main_bg: Color32,
     pub row_hover: Color32,
+    #[allow(dead_code)]
     pub row_selected: Color32,
     pub search_bg: Color32,
     pub border: Color32,
@@ -99,6 +100,7 @@ pub fn env_pill_colors(env: EnvironmentTag) -> (Color32, Color32) {
 }
 
 /// Draws a circular TablePlus-style service badge (`Ms`, `Pg`, `K8`, etc.).
+#[allow(dead_code)]
 pub fn paint_service_badge(ui: &mut Ui, service: ServiceKind, diameter: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::hover());
     let painter = ui.painter();
@@ -109,6 +111,22 @@ pub fn paint_service_badge(ui: &mut Ui, service: ServiceKind, diameter: f32) -> 
         egui::Align2::CENTER_CENTER,
         service.short_badge(),
         egui::FontId::proportional(diameter * 0.42),
+        Color32::WHITE,
+    );
+    response
+}
+
+/// Draws a Termius-style rounded-square service badge matching `paint_host_badge` geometry.
+pub fn paint_service_square_badge(ui: &mut Ui, service: ServiceKind, size: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let painter = ui.painter();
+    let bg = service_badge_color(service);
+    painter.rect_filled(rect, CornerRadius::same((size * 0.26) as u8), bg);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        service.short_badge(),
+        egui::FontId::proportional(size * 0.42),
         Color32::WHITE,
     );
     response

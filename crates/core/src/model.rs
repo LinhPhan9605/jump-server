@@ -875,6 +875,15 @@ impl ConnectionProfile {
     }
 }
 
+/// Persisted UI language preference (Vietnamese / English).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    Vi,
+    En,
+}
+
 /// Complete persisted workspace state for JumpServer.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct JumpWorkspaceState {
@@ -884,6 +893,8 @@ pub struct JumpWorkspaceState {
     pub connections: Vec<ConnectionProfile>,
     #[serde(default)]
     pub selected_connection_id: Option<String>,
+    #[serde(default)]
+    pub language: AppLanguage,
 }
 
 impl JumpWorkspaceState {
@@ -898,6 +909,7 @@ impl JumpWorkspaceState {
             }],
             connections,
             selected_connection_id,
+            language: AppLanguage::default(),
         }
     }
 

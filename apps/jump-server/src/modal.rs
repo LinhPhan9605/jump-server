@@ -6,11 +6,12 @@ use eframe::egui::{
     RichText, ScrollArea, Stroke, TextEdit, Ui, Vec2,
 };
 use jump_core::{
-    ConnectionGroup, ConnectionProfile, ConnectionProtocol, EnvironmentTag, HostIconKind,
-    ServiceKind, TerminalApp,
+    AppLanguage, ConnectionGroup, ConnectionProfile, ConnectionProtocol, EnvironmentTag,
+    HostIconKind, ServiceKind, TerminalApp,
 };
 use jump_ui::ConnectionEditorForm;
 
+use crate::i18n::tr;
 use crate::icons::{IconKind, icon_button, icon_text_button, inline_icon};
 use crate::theme::{AppPalette, styled_input_frame, toggle_switch};
 
@@ -28,6 +29,7 @@ pub fn render_connection_modal(
     groups: &[ConnectionGroup],
     saved_hosts: &[ConnectionProfile],
     palette: &AppPalette,
+    lang: AppLanguage,
 ) -> ModalAction {
     let screen = ctx.screen_rect();
     let mut action = ModalAction::None;
@@ -35,9 +37,9 @@ pub fn render_connection_modal(
     let body_max_height = (screen.height() - 190.0).clamp(280.0, 560.0);
 
     let title_text = if form.editing_id.is_some() {
-        "Chỉnh sửa kết nối"
+        tr(lang, "Chỉnh sửa kết nối", "Edit Connection")
     } else {
-        "Thêm kết nối mới"
+        tr(lang, "Thêm kết nối mới", "New Connection")
     };
 
     let modal = Modal::new(Id::new("connection_editor_modal"))
@@ -92,9 +94,9 @@ pub fn render_connection_modal(
                         ui.add_space(10.0);
 
                         let (eye_icon, eye_label) = if form.show_passwords {
-                            (IconKind::EyeOff, "Ẩn mật khẩu")
+                            (IconKind::EyeOff, tr(lang, "Ẩn mật khẩu", "Hide passwords"))
                         } else {
-                            (IconKind::Eye, "Hiện mật khẩu")
+                            (IconKind::Eye, tr(lang, "Hiện mật khẩu", "Show passwords"))
                         };
                         if icon_text_button(
                             ui,
@@ -106,7 +108,7 @@ pub fn render_connection_modal(
                             Color32::TRANSPARENT,
                             Stroke::NONE,
                             CornerRadius::same(6),
-                            Vec2::new(112.0, 26.0),
+                            Vec2::new(122.0, 26.0),
                         )
                         .clicked()
                         {
@@ -131,27 +133,27 @@ pub fn render_connection_modal(
                     .inner_margin(Margin::symmetric(20, 16))
                     .show(ui, |ui| {
                         ui.set_width(modal_width - 48.0);
-                        render_auto_parse_card(ui, form, palette);
+                        render_auto_parse_card(ui, form, palette, lang);
                         ui.add_space(14.0);
-                        render_primary_info_row(ui, form, palette);
+                        render_primary_info_row(ui, form, palette, lang);
                         ui.add_space(10.0);
-                        render_secondary_info_row(ui, form, groups, palette);
+                        render_secondary_info_row(ui, form, groups, palette, lang);
                         ui.add_space(14.0);
 
                         match form.protocol {
                             ConnectionProtocol::SshTerminal => {
-                                render_terminal_host_section(ui, form, saved_hosts, palette);
+                                render_terminal_host_section(ui, form, saved_hosts, palette, lang);
                             }
                             ConnectionProtocol::SshTunnel => {
-                                render_ssh_section(ui, form, saved_hosts, palette);
+                                render_ssh_section(ui, form, saved_hosts, palette, lang);
                             }
                             ConnectionProtocol::KubectlPortForward => {
-                                render_kubectl_section(ui, form, palette);
+                                render_kubectl_section(ui, form, palette, lang);
                             }
                         }
 
                         ui.add_space(12.0);
-                        render_live_preview_card(ui, form, palette);
+                        render_live_preview_card(ui, form, palette, lang);
 
                         if let Some(err) = &form.validation_error {
                             ui.add_space(10.0);
@@ -194,9 +196,15 @@ pub fn render_connection_modal(
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (primary_label, primary_bg) = if form.protocol.is_terminal() {
-                            ("Lưu & Mở Terminal", Color32::from_rgb(0x16, 0xA3, 0x4A))
+                            (
+                                tr(lang, "Lưu & Mở Terminal", "Save & Open Terminal"),
+                                Color32::from_rgb(0x16, 0xA3, 0x4A),
+                            )
                         } else {
-                            ("Lưu & Kết nối ngay", palette.accent_sky)
+                            (
+                                tr(lang, "Lưu & Kết nối ngay", "Save & Connect"),
+                                palette.accent_sky,
+                            )
                         };
                         let connect_btn = Button::new(
                             RichText::new(primary_label)
@@ -213,7 +221,7 @@ pub fn render_connection_modal(
 
                         ui.add_space(8.0);
                         let save_btn = Button::new(
-                            RichText::new("Lưu lại")
+                            RichText::new(tr(lang, "Lưu lại", "Save"))
                                 .color(palette.fg)
                                 .size(13.0)
                                 .strong(),
@@ -229,9 +237,13 @@ pub fn render_connection_modal(
                         ui.add_space(10.0);
                         if ui
                             .add(
-                                Button::new(RichText::new("Huỷ").color(palette.muted).size(13.0))
-                                    .frame(false)
-                                    .min_size(Vec2::new(56.0, 34.0)),
+                                Button::new(
+                                    RichText::new(tr(lang, "Huỷ", "Cancel"))
+                                        .color(palette.muted)
+                                        .size(13.0),
+                                )
+                                .frame(false)
+                                .min_size(Vec2::new(56.0, 34.0)),
                             )
                             .clicked()
                         {
@@ -249,6 +261,7 @@ fn render_auto_parse_card(
     ui: &mut Ui,
     form: &mut ConnectionEditorForm,
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     Frame::NONE
         .fill(palette.modal_card_bg)
@@ -259,17 +272,21 @@ fn render_auto_parse_card(
             ui.horizontal(|ui| {
                 inline_icon(ui, IconKind::Terminal, 15.0, palette.step2_sky);
                 ui.label(
-                    RichText::new("Dán lệnh SSH hoặc kubectl để tự động điền (nếu có)")
-                        .color(palette.fg)
-                        .size(12.5)
-                        .strong(),
+                    RichText::new(tr(
+                        lang,
+                        "Dán lệnh SSH hoặc kubectl để tự động điền (nếu có)",
+                        "Paste an SSH or kubectl command to auto-fill (optional)",
+                    ))
+                    .color(palette.fg)
+                    .size(12.5)
+                    .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if icon_text_button(
                         ui,
                         IconKind::Sparkle,
                         Color32::WHITE,
-                        "Phân tích lệnh",
+                        tr(lang, "Phân tích lệnh", "Parse Command"),
                         12.0,
                         Color32::WHITE,
                         palette.accent_sky,
@@ -290,9 +307,11 @@ fn render_auto_parse_card(
                     .frame(false)
                     .font(egui::FontId::monospace(12.5))
                     .desired_width(f32::INFINITY)
-                    .hint_text(
+                    .hint_text(tr(
+                        lang,
                         "ssh -i ./example-key -J user@jump target@ip -L 3307:127.0.0.1:3306 -N  hoặc  kubectl port-forward -n ns pod/postgres-0 5433:5432",
-                    );
+                        "ssh -i ./example-key -J user@jump target@ip -L 3307:127.0.0.1:3306 -N  or  kubectl port-forward -n ns pod/postgres-0 5433:5432",
+                    ));
                 let resp = ui.add(edit);
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     let _ = form.apply_pasted_command();
@@ -324,6 +343,7 @@ fn render_primary_info_row(
     ui: &mut Ui,
     form: &mut ConnectionEditorForm,
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     let total_w = ui.available_width();
     let name_w = (total_w * 0.63).max(260.0);
@@ -332,13 +352,17 @@ fn render_primary_info_row(
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_width(name_w);
-            field_label(ui, "Tên kết nối *", palette);
+            field_label(ui, tr(lang, "Tên kết nối *", "Connection Name *"), palette);
             styled_input_frame(palette).show(ui, |ui| {
                 ui.add(
                     TextEdit::singleline(&mut form.name)
                         .frame(false)
                         .desired_width(f32::INFINITY)
-                        .hint_text("vd: MySQL Staging, Postgres Dev..."),
+                        .hint_text(tr(
+                            lang,
+                            "vd: MySQL Staging, Postgres Dev...",
+                            "e.g. MySQL Staging, Postgres Dev...",
+                        )),
                 );
             });
         });
@@ -346,7 +370,7 @@ fn render_primary_info_row(
         ui.add_space(12.0);
         ui.vertical(|ui| {
             ui.set_width(db_w);
-            field_label(ui, "Loại Database", palette);
+            field_label(ui, tr(lang, "Loại Database", "Service Type"), palette);
             ComboBox::from_id_salt("modal_service_kind")
                 .width(db_w)
                 .selected_text(form.service.display_name())
@@ -375,6 +399,7 @@ fn render_secondary_info_row(
     form: &mut ConnectionEditorForm,
     groups: &[ConnectionGroup],
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     ui.horizontal(|ui| {
         for proto in [
@@ -424,17 +449,18 @@ fn render_secondary_info_row(
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let no_folder = tr(lang, "Không có thư mục", "No folder");
             let current_group_name = form
                 .group_id
                 .as_deref()
                 .and_then(|gid| groups.iter().find(|g| g.id == gid))
                 .map(|g| g.name.as_str())
-                .unwrap_or("Không có thư mục");
+                .unwrap_or(no_folder);
             ComboBox::from_id_salt("modal_group_select")
                 .width(132.0)
                 .selected_text(current_group_name)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut form.group_id, None, "Không có thư mục");
+                    ui.selectable_value(&mut form.group_id, None, no_folder);
                     for grp in groups {
                         ui.selectable_value(
                             &mut form.group_id,
@@ -462,6 +488,7 @@ fn render_terminal_host_section(
     form: &mut ConnectionEditorForm,
     saved_hosts: &[ConnectionProfile],
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     Frame::NONE
         .fill(Color32::from_rgb(0x10, 0x1A, 0x2C))
@@ -471,14 +498,18 @@ fn render_terminal_host_section(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("THÔNG TIN SSH HOST (MỞ TERMINAL TRỰC TIẾP)")
-                        .color(Color32::from_rgb(0x4A, 0xDE, 0x80))
-                        .size(12.0)
-                        .strong(),
+                    RichText::new(tr(
+                        lang,
+                        "THÔNG TIN SSH HOST (MỞ TERMINAL TRỰC TIẾP)",
+                        "SSH HOST DETAILS (DIRECT TERMINAL)",
+                    ))
+                    .color(Color32::from_rgb(0x4A, 0xDE, 0x80))
+                    .size(12.0)
+                    .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new("Dùng Jump Host (-J)")
+                        RichText::new(tr(lang, "Dùng Jump Host (-J)", "Use Jump Host (-J)"))
                             .color(palette.fg)
                             .size(12.5),
                     );
@@ -494,7 +525,7 @@ fn render_terminal_host_section(
                     form.term_jump_host.trim()
                 };
                 let dst = if form.term_host.trim().is_empty() {
-                    "<Máy đích>"
+                    tr(lang, "<Máy đích>", "<Target>")
                 } else {
                     form.term_host.trim()
                 };
@@ -504,9 +535,23 @@ fn render_terminal_host_section(
                     } else {
                         form.term_jump2_host.trim()
                     };
-                    format!("Lộ trình: Máy bạn -> Jump 1 ({hop1}) -> Jump 2 ({hop2}) -> Máy đích ({dst})")
+                    match lang {
+                        AppLanguage::Vi => format!(
+                            "Lộ trình: Máy bạn -> Jump 1 ({hop1}) -> Jump 2 ({hop2}) -> Máy đích ({dst})"
+                        ),
+                        AppLanguage::En => format!(
+                            "Route: Local -> Jump 1 ({hop1}) -> Jump 2 ({hop2}) -> Target ({dst})"
+                        ),
+                    }
                 } else {
-                    format!("Lộ trình: Máy bạn -> Jump 1 ({hop1}) -> Máy đích ({dst})")
+                    match lang {
+                        AppLanguage::Vi => {
+                            format!("Lộ trình: Máy bạn -> Jump 1 ({hop1}) -> Máy đích ({dst})")
+                        }
+                        AppLanguage::En => {
+                            format!("Route: Local -> Jump 1 ({hop1}) -> Target ({dst})")
+                        }
+                    }
                 };
                 Frame::NONE
                     .fill(Color32::from_rgb(0x16, 0x24, 0x3B))
@@ -529,7 +574,11 @@ fn render_terminal_host_section(
             let user_w = (w - host_w - port_w - 16.0).max(120.0);
 
             let host_label = if form.term_jump_enabled {
-                "Máy đích cuối cùng — Target Host / IP *"
+                tr(
+                    lang,
+                    "Máy đích cuối cùng — Target Host / IP *",
+                    "Final Destination — Target Host / IP *",
+                )
             } else {
                 "Address (Host / IP) *"
             };
@@ -539,7 +588,7 @@ fn render_terminal_host_section(
                     host_label,
                     &mut form.term_host,
                     if form.term_jump_enabled {
-                        "10.0.1.30 (IP nội bộ máy đích)"
+                        tr(lang, "10.0.1.30 (IP nội bộ máy đích)", "10.0.1.30 (internal target IP)")
                     } else {
                         "203.0.113.10"
                     },
@@ -574,12 +623,12 @@ fn render_terminal_host_section(
             ui.horizontal(|ui| {
                 labeled_input(
                     ui,
-                    "Mật khẩu SSH (mã hóa an toàn)",
+                    tr(lang, "Mật khẩu SSH (mã hóa an toàn)", "SSH Password (encrypted)"),
                     &mut form.term_password,
                     if form.term_use_shared_jump_password {
-                        "(Đang dùng mật khẩu Jump Host)"
+                        tr(lang, "(Đang dùng mật khẩu Jump Host)", "(Using Jump Host password)")
                     } else {
-                        "(tuỳ chọn nếu dùng Private Key)"
+                        tr(lang, "(tuỳ chọn nếu dùng Private Key)", "(optional if using Private Key)")
                     },
                     half_w,
                     !form.show_passwords,
@@ -593,6 +642,7 @@ fn render_terminal_host_section(
                     "~/.ssh/id_rsa",
                     half_w,
                     palette,
+                    lang,
                 );
             });
 
@@ -601,7 +651,7 @@ fn render_terminal_host_section(
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(third_w);
-                    field_label(ui, "Biểu tượng Host", palette);
+                    field_label(ui, tr(lang, "Biểu tượng Host", "Host Icon"), palette);
                     ComboBox::from_id_salt("modal_host_icon")
                         .width(third_w)
                         .selected_text(form.term_icon.display_name())
@@ -614,7 +664,7 @@ fn render_terminal_host_section(
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.set_width(third_w);
-                    field_label(ui, "Ứng dụng Terminal", palette);
+                    field_label(ui, tr(lang, "Ứng dụng Terminal", "Terminal App"), palette);
                     ComboBox::from_id_salt("modal_terminal_app")
                         .width(third_w)
                         .selected_text(form.term_app.display_name())
@@ -627,7 +677,7 @@ fn render_terminal_host_section(
                 ui.add_space(8.0);
                 labeled_input(
                     ui,
-                    "Tags (cách nhau dấu phẩy)",
+                    tr(lang, "Tags (cách nhau dấu phẩy)", "Tags (comma-separated)"),
                     &mut form.term_tags_str,
                     "linux, vps, web",
                     third_w,
@@ -655,6 +705,7 @@ fn render_terminal_host_section(
                                 ui,
                                 "term_pick_jump1",
                                 saved_hosts,
+                                lang,
                                 &mut form.term_jump_host,
                                 &mut form.term_jump_port_str,
                                 &mut form.term_jump_username,
@@ -663,9 +714,13 @@ fn render_terminal_host_section(
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("Dùng chung mật khẩu Jump")
-                                        .color(palette.muted)
-                                        .size(11.5),
+                                    RichText::new(tr(
+                                        lang,
+                                        "Dùng chung mật khẩu Jump",
+                                        "Share Jump password",
+                                    ))
+                                    .color(palette.muted)
+                                    .size(11.5),
                                 );
                                 toggle_switch(
                                     ui,
@@ -715,9 +770,9 @@ fn render_terminal_host_section(
                         ui.horizontal(|ui| {
                             labeled_input(
                                 ui,
-                                "Mật khẩu Jump 1",
+                                tr(lang, "Mật khẩu Jump 1", "Jump 1 Password"),
                                 &mut form.term_jump_password,
-                                "(tuỳ chọn)",
+                                tr(lang, "(tuỳ chọn)", "(optional)"),
                                 jhalf,
                                 !form.show_passwords,
                                 palette,
@@ -725,11 +780,12 @@ fn render_terminal_host_section(
                             ui.add_space(8.0);
                             labeled_key_input(
                                 ui,
-                                "Private Key Jump 1 (tuỳ chọn)",
+                                tr(lang, "Private Key Jump 1 (tuỳ chọn)", "Jump 1 Private Key (optional)"),
                                 &mut form.term_jump_private_key,
                                 "~/.ssh/id_rsa",
                                 jhalf,
                                 palette,
+                                lang,
                             );
                         });
 
@@ -737,10 +793,14 @@ fn render_terminal_host_section(
                         ui.horizontal(|ui| {
                             toggle_switch(ui, &mut form.term_jump2_enabled, palette.step1_amber);
                             ui.label(
-                                RichText::new("Thêm Jump Host 2 (Jump qua 2 server: Jump 1 -> Jump 2 -> Target)")
-                                    .color(palette.fg)
-                                    .size(12.0)
-                                    .strong(),
+                                RichText::new(tr(
+                                    lang,
+                                    "Thêm Jump Host 2 (Jump qua 2 server: Jump 1 -> Jump 2 -> Target)",
+                                    "Add Jump Host 2 (2-hop chain: Jump 1 -> Jump 2 -> Target)",
+                                ))
+                                .color(palette.fg)
+                                .size(12.0)
+                                .strong(),
                             );
                         });
 
@@ -750,15 +810,20 @@ fn render_terminal_host_section(
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("JUMP HOST 2 (TRẠM TRUNG GIAN THỨ 2)")
-                                        .color(palette.step1_amber)
-                                        .size(11.5)
-                                        .strong(),
+                                    RichText::new(tr(
+                                        lang,
+                                        "JUMP HOST 2 (TRẠM TRUNG GIAN THỨ 2)",
+                                        "JUMP HOST 2 (SECOND INTERMEDIATE HOP)",
+                                    ))
+                                    .color(palette.step1_amber)
+                                    .size(11.5)
+                                    .strong(),
                                 );
                                 render_saved_host_picker(
                                     ui,
                                     "term_pick_jump2",
                                     saved_hosts,
+                                    lang,
                                     &mut form.term_jump2_host,
                                     &mut form.term_jump2_port_str,
                                     &mut form.term_jump2_username,
@@ -802,9 +867,9 @@ fn render_terminal_host_section(
                             ui.horizontal(|ui| {
                                 labeled_input(
                                     ui,
-                                    "Mật khẩu Jump 2",
+                                    tr(lang, "Mật khẩu Jump 2", "Jump 2 Password"),
                                     &mut form.term_jump2_password,
-                                    "(tuỳ chọn)",
+                                    tr(lang, "(tuỳ chọn)", "(optional)"),
                                     jhalf,
                                     !form.show_passwords,
                                     palette,
@@ -812,11 +877,12 @@ fn render_terminal_host_section(
                                 ui.add_space(8.0);
                                 labeled_key_input(
                                     ui,
-                                    "Private Key Jump 2 (tuỳ chọn)",
+                                    tr(lang, "Private Key Jump 2 (tuỳ chọn)", "Jump 2 Private Key (optional)"),
                                     &mut form.term_jump2_private_key,
                                     "~/.ssh/id_rsa",
                                     jhalf,
                                     palette,
+                                    lang,
                                 );
                             });
                         }
@@ -825,9 +891,13 @@ fn render_terminal_host_section(
 
             ui.add_space(8.0);
             egui::CollapsingHeader::new(
-                RichText::new("Tuỳ chọn nâng cao (Startup Command, Working Dir, Extra Flags)")
-                    .size(11.5)
-                    .color(palette.muted),
+                RichText::new(tr(
+                    lang,
+                    "Tuỳ chọn nâng cao (Startup Command, Working Dir, Extra Flags)",
+                    "Advanced Options (Startup Command, Working Dir, Extra Flags)",
+                ))
+                .size(11.5)
+                .color(palette.muted),
             )
             .id_salt("term_advanced_opts")
             .default_open(false)
@@ -835,9 +905,13 @@ fn render_terminal_host_section(
                 ui.add_space(4.0);
                 labeled_input(
                     ui,
-                    "Lệnh chạy tự động sau khi vào server (Startup Command)",
+                    tr(
+                        lang,
+                        "Lệnh chạy tự động sau khi vào server (Startup Command)",
+                        "Startup Command (run after login)",
+                    ),
                     &mut form.term_startup_command,
-                    "vd: cd /var/www && ls -la",
+                    tr(lang, "vd: cd /var/www && ls -la", "e.g. cd /var/www && ls -la"),
                     w,
                     false,
                     palette,
@@ -846,9 +920,9 @@ fn render_terminal_host_section(
                 ui.horizontal(|ui| {
                     labeled_input(
                         ui,
-                        "Thư mục local (Working Dir)",
+                        tr(lang, "Thư mục local (Working Dir)", "Local Working Directory"),
                         &mut form.term_working_dir,
-                        "(tuỳ chọn)",
+                        tr(lang, "(tuỳ chọn)", "(optional)"),
                         half_w,
                         false,
                         palette,
@@ -856,9 +930,9 @@ fn render_terminal_host_section(
                     ui.add_space(8.0);
                     labeled_input(
                         ui,
-                        "Tham số SSH bổ sung",
+                        tr(lang, "Tham số SSH bổ sung", "Extra SSH Arguments"),
                         &mut form.term_extra_args_str,
-                        "vd: -A",
+                        tr(lang, "vd: -A", "e.g. -A"),
                         half_w,
                         false,
                         palette,
@@ -873,6 +947,7 @@ fn render_ssh_section(
     form: &mut ConnectionEditorForm,
     saved_hosts: &[ConnectionProfile],
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     Frame::NONE
         .fill(Color32::from_rgb(0x10, 0x1A, 0x2C))
@@ -885,7 +960,7 @@ fn render_ssh_section(
             ui.horizontal(|ui| {
                 toggle_switch(ui, &mut form.ssh_enabled, palette.accent_sky_hover);
                 ui.label(
-                    RichText::new("Bật SSH Tunnel")
+                    RichText::new(tr(lang, "Bật SSH Tunnel", "Enable SSH Tunnel"))
                         .color(palette.fg)
                         .size(13.0)
                         .strong(),
@@ -893,9 +968,13 @@ fn render_ssh_section(
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new("Dùng Jump Host (-J ProxyJump)")
-                            .color(palette.fg)
-                            .size(13.0),
+                        RichText::new(tr(
+                            lang,
+                            "Dùng Jump Host (-J ProxyJump)",
+                            "Use Jump Host (-J ProxyJump)",
+                        ))
+                        .color(palette.fg)
+                        .size(13.0),
                     );
                     toggle_switch(ui, &mut form.jump_enabled, palette.accent_sky_hover);
                 });
@@ -912,15 +991,20 @@ fn render_ssh_section(
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("BƯỚC 1: JUMP HOST 1 (-J)")
-                                    .color(palette.step1_amber)
-                                    .size(12.0)
-                                    .strong(),
+                                RichText::new(tr(
+                                    lang,
+                                    "BƯỚC 1: JUMP HOST 1 (-J)",
+                                    "STEP 1: JUMP HOST 1 (-J)",
+                                ))
+                                .color(palette.step1_amber)
+                                .size(12.0)
+                                .strong(),
                             );
                             render_saved_host_picker(
                                 ui,
                                 "ssh_pick_jump1",
                                 saved_hosts,
+                                lang,
                                 &mut form.jump_host,
                                 &mut form.jump_port_str,
                                 &mut form.jump_username,
@@ -972,9 +1056,9 @@ fn render_ssh_section(
                         ui.horizontal(|ui| {
                             labeled_input(
                                 ui,
-                                "Mật khẩu Jump 1",
+                                tr(lang, "Mật khẩu Jump 1", "Jump 1 Password"),
                                 &mut form.jump_password,
-                                "(tuỳ chọn)",
+                                tr(lang, "(tuỳ chọn)", "(optional)"),
                                 half_w,
                                 !form.show_passwords,
                                 palette,
@@ -982,11 +1066,12 @@ fn render_ssh_section(
                             ui.add_space(8.0);
                             labeled_key_input(
                                 ui,
-                                "Private Key Jump 1 (tuỳ chọn)",
+                                tr(lang, "Private Key Jump 1 (tuỳ chọn)", "Jump 1 Private Key (optional)"),
                                 &mut form.jump_private_key,
                                 "~/.ssh/id_rsa",
                                 half_w,
                                 palette,
+                                lang,
                             );
                         });
 
@@ -994,10 +1079,14 @@ fn render_ssh_section(
                         ui.horizontal(|ui| {
                             toggle_switch(ui, &mut form.jump2_enabled, palette.step1_amber);
                             ui.label(
-                                RichText::new("Thêm Jump Host 2 (Jump qua 2 server)")
-                                    .color(palette.fg)
-                                    .size(12.0)
-                                    .strong(),
+                                RichText::new(tr(
+                                    lang,
+                                    "Thêm Jump Host 2 (Jump qua 2 server)",
+                                    "Add Jump Host 2 (2-hop jump chain)",
+                                ))
+                                .color(palette.fg)
+                                .size(12.0)
+                                .strong(),
                             );
                         });
 
@@ -1007,15 +1096,20 @@ fn render_ssh_section(
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("JUMP HOST 2 (TRẠM TRUNG GIAN THỨ 2)")
-                                        .color(palette.step1_amber)
-                                        .size(11.5)
-                                        .strong(),
+                                    RichText::new(tr(
+                                        lang,
+                                        "JUMP HOST 2 (TRẠM TRUNG GIAN THỨ 2)",
+                                        "JUMP HOST 2 (SECOND INTERMEDIATE HOP)",
+                                    ))
+                                    .color(palette.step1_amber)
+                                    .size(11.5)
+                                    .strong(),
                                 );
                                 render_saved_host_picker(
                                     ui,
                                     "ssh_pick_jump2",
                                     saved_hosts,
+                                    lang,
                                     &mut form.jump2_host,
                                     &mut form.jump2_port_str,
                                     &mut form.jump2_username,
@@ -1059,9 +1153,9 @@ fn render_ssh_section(
                             ui.horizontal(|ui| {
                                 labeled_input(
                                     ui,
-                                    "Mật khẩu Jump 2",
+                                    tr(lang, "Mật khẩu Jump 2", "Jump 2 Password"),
                                     &mut form.jump2_password,
-                                    "(tuỳ chọn)",
+                                    tr(lang, "(tuỳ chọn)", "(optional)"),
                                     half_w,
                                     !form.show_passwords,
                                     palette,
@@ -1069,11 +1163,12 @@ fn render_ssh_section(
                                 ui.add_space(8.0);
                                 labeled_key_input(
                                     ui,
-                                    "Private Key Jump 2 (tuỳ chọn)",
+                                    tr(lang, "Private Key Jump 2 (tuỳ chọn)", "Jump 2 Private Key (optional)"),
                                     &mut form.jump2_private_key,
                                     "~/.ssh/id_rsa",
                                     half_w,
                                     palette,
+                                    lang,
                                 );
                             });
                         }
@@ -1090,17 +1185,25 @@ fn render_ssh_section(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("BƯỚC 2: TARGET SSH SERVER & PORT FORWARDING (-L)")
-                                .color(palette.step2_sky)
-                                .size(12.0)
-                                .strong(),
+                            RichText::new(tr(
+                                lang,
+                                "BƯỚC 2: TARGET SSH SERVER & PORT FORWARDING (-L)",
+                                "STEP 2: TARGET SSH SERVER & PORT FORWARDING (-L)",
+                            ))
+                            .color(palette.step2_sky)
+                            .size(12.0)
+                            .strong(),
                         );
                         if form.jump_enabled {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("Dùng chung mật khẩu Jump Host")
-                                        .color(palette.muted)
-                                        .size(12.0),
+                                    RichText::new(tr(
+                                        lang,
+                                        "Dùng chung mật khẩu Jump Host",
+                                        "Share Jump Host password",
+                                    ))
+                                    .color(palette.muted)
+                                    .size(12.0),
                                 );
                                 toggle_switch(
                                     ui,
@@ -1154,12 +1257,12 @@ fn render_ssh_section(
                     ui.horizontal(|ui| {
                         labeled_input(
                             ui,
-                            "Mật khẩu Target SSH",
+                            tr(lang, "Mật khẩu Target SSH", "Target SSH Password"),
                             &mut form.target_password,
                             if form.use_shared_jump_password {
-                                "(Đang dùng mật khẩu Jump Host)"
+                                tr(lang, "(Đang dùng mật khẩu Jump Host)", "(Using Jump Host password)")
                             } else {
-                                "(tuỳ chọn nếu dùng Private Key)"
+                                tr(lang, "(tuỳ chọn nếu dùng Private Key)", "(optional if using Private Key)")
                             },
                             half_w,
                             !form.show_passwords,
@@ -1168,7 +1271,7 @@ fn render_ssh_section(
                         ui.add_space(8.0);
                         labeled_input(
                             ui,
-                            "Local Port (0 = tự động)",
+                            tr(lang, "Local Port (0 = tự động)", "Local Port (0 = auto)"),
                             &mut form.local_port_str,
                             "3307",
                             half_w,
@@ -1208,6 +1311,7 @@ fn render_ssh_section(
                                 "./example-key",
                                 third_w,
                                 palette,
+                                lang,
                             );
                         });
                     } else {
@@ -1218,14 +1322,19 @@ fn render_ssh_section(
                             "./example-key",
                             w,
                             palette,
+                            lang,
                         );
                     }
 
                     ui.add_space(8.0);
                     egui::CollapsingHeader::new(
-                        RichText::new("Tuỳ chọn SSH nâng cao (Working Dir, Extra Flags, -N)")
-                            .size(11.5)
-                            .color(palette.muted),
+                        RichText::new(tr(
+                            lang,
+                            "Tuỳ chọn SSH nâng cao (Working Dir, Extra Flags, -N)",
+                            "Advanced SSH Options (Working Dir, Extra Flags, -N)",
+                        ))
+                        .size(11.5)
+                        .color(palette.muted),
                     )
                     .id_salt("ssh_advanced_opts")
                     .default_open(false)
@@ -1234,9 +1343,13 @@ fn render_ssh_section(
                         ui.horizontal(|ui| {
                             labeled_input(
                                 ui,
-                                "Thư mục làm việc (cho đường dẫn key tương đối)",
+                                tr(
+                                    lang,
+                                    "Thư mục làm việc (cho đường dẫn key tương đối)",
+                                    "Working Directory (for relative key paths)",
+                                ),
                                 &mut form.working_dir,
-                                "(tuỳ chọn, vd: /Users/me/keys)",
+                                tr(lang, "(tuỳ chọn, vd: /Users/me/keys)", "(optional, e.g. /Users/me/keys)"),
                                 half_w,
                                 false,
                                 palette,
@@ -1244,9 +1357,9 @@ fn render_ssh_section(
                             ui.add_space(8.0);
                             labeled_input(
                                 ui,
-                                "Tham số SSH bổ sung",
+                                tr(lang, "Tham số SSH bổ sung", "Extra SSH Arguments"),
                                 &mut form.ssh_extra_args_str,
-                                "vd: -o StrictHostKeyChecking=no",
+                                tr(lang, "vd: -o StrictHostKeyChecking=no", "e.g. -o StrictHostKeyChecking=no"),
                                 half_w,
                                 false,
                                 palette,
@@ -1255,9 +1368,13 @@ fn render_ssh_section(
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut form.no_remote_command,
-                            RichText::new("Thêm cờ -N (Chỉ forward port, không mở shell từ xa)")
-                                .color(palette.muted)
-                                .size(12.0),
+                            RichText::new(tr(
+                                lang,
+                                "Thêm cờ -N (Chỉ forward port, không mở shell từ xa)",
+                                "Add -N flag (Forward ports only, no remote shell)",
+                            ))
+                            .color(palette.muted)
+                            .size(12.0),
                         );
                     });
                 });
@@ -1268,6 +1385,7 @@ fn render_kubectl_section(
     ui: &mut Ui,
     form: &mut ConnectionEditorForm,
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     Frame::NONE
         .fill(palette.modal_card_bg)
@@ -1300,7 +1418,11 @@ fn render_kubectl_section(
                 ui.add_space(8.0);
                 labeled_input(
                     ui,
-                    "Resource (pod/... hoặc svc/...)",
+                    tr(
+                        lang,
+                        "Resource (pod/... hoặc svc/...)",
+                        "Resource (pod/... or svc/...)",
+                    ),
                     &mut form.k8s_resource,
                     "pod/postgres-0",
                     half_w,
@@ -1313,7 +1435,7 @@ fn render_kubectl_section(
             ui.horizontal(|ui| {
                 labeled_input(
                     ui,
-                    "Local Port (0 = tự động)",
+                    tr(lang, "Local Port (0 = tự động)", "Local Port (0 = auto)"),
                     &mut form.k8s_local_port_str,
                     "5433",
                     third_w,
@@ -1346,9 +1468,9 @@ fn render_kubectl_section(
             ui.horizontal(|ui| {
                 labeled_input(
                     ui,
-                    "Kube Context (tuỳ chọn)",
+                    tr(lang, "Kube Context (tuỳ chọn)", "Kube Context (optional)"),
                     &mut form.k8s_context,
-                    "(mặc định theo kubeconfig)",
+                    tr(lang, "(mặc định theo kubeconfig)", "(default from kubeconfig)"),
                     half_w,
                     false,
                     palette,
@@ -1356,11 +1478,12 @@ fn render_kubectl_section(
                 ui.add_space(8.0);
                 labeled_key_input(
                     ui,
-                    "Kubeconfig Path (tuỳ chọn)",
+                    tr(lang, "Kubeconfig Path (tuỳ chọn)", "Kubeconfig Path (optional)"),
                     &mut form.k8s_kubeconfig,
                     "~/.kube/config",
                     half_w,
                     palette,
+                    lang,
                 );
             });
         });
@@ -1370,6 +1493,7 @@ fn render_live_preview_card(
     ui: &mut Ui,
     form: &ConnectionEditorForm,
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     let preview = form.live_command_preview();
     Frame::NONE
@@ -1380,7 +1504,7 @@ fn render_live_preview_card(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Lệnh thực thi:")
+                    RichText::new(tr(lang, "Lệnh thực thi:", "Command preview:"))
                         .color(palette.muted)
                         .size(11.5)
                         .strong(),
@@ -1407,6 +1531,7 @@ fn render_saved_host_picker(
     ui: &mut Ui,
     id_salt: &str,
     saved_hosts: &[ConnectionProfile],
+    lang: AppLanguage,
     host: &mut String,
     port_str: &mut String,
     username: &mut String,
@@ -1422,7 +1547,7 @@ fn render_saved_host_picker(
     }
     ComboBox::from_id_salt(id_salt)
         .width(175.0)
-        .selected_text("Chọn từ Host có sẵn...")
+        .selected_text(tr(lang, "Chọn từ Host có sẵn...", "Pick from saved Hosts..."))
         .show_ui(ui, |ui| {
             for h in terminal_hosts {
                 let label = format!("{} ({})", h.name, h.terminal.host);
@@ -1473,6 +1598,7 @@ fn labeled_key_input(
     hint: &str,
     width: f32,
     palette: &AppPalette,
+    lang: AppLanguage,
 ) {
     ui.vertical(|ui| {
         ui.set_width(width);
@@ -1488,6 +1614,7 @@ fn labeled_key_input(
                         .hint_text(hint),
                 );
             });
+            let picker_prompt = tr(lang, "Chọn tập tin Private Key", "Select Private Key File");
             if icon_button(
                 ui,
                 IconKind::Key,
@@ -1498,9 +1625,9 @@ fn labeled_key_input(
                 Stroke::new(1.0_f32, palette.modal_border),
                 CornerRadius::same(7),
             )
-            .on_hover_text("Chọn tập tin Private Key")
+            .on_hover_text(picker_prompt)
             .clicked()
-                && let Some(chosen) = pick_file_dialog("Chọn tập tin Private Key")
+                && let Some(chosen) = pick_file_dialog(picker_prompt)
             {
                 *value = chosen;
             }

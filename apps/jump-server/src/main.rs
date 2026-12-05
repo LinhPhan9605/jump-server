@@ -5,6 +5,7 @@
 
 mod font;
 mod gui;
+mod i18n;
 mod icons;
 mod modal;
 mod theme;

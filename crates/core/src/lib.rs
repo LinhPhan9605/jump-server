@@ -13,9 +13,9 @@ pub use command_builder::{CommandSpec, build_command_spec};
 pub use error::{CoreResult, ErrorCode, JumpError};
 pub use events::{EventEnvelope, TunnelStatus, WorkspaceEvent};
 pub use model::{
-    ConnectionGroup, ConnectionProfile, ConnectionProtocol, EnvironmentTag, HostIconKind,
-    JumpHostConfig, JumpWorkspaceState, KubectlPortForwardConfig, ServiceKind, SshTerminalConfig,
-    SshTunnelConfig, TerminalApp, slugify,
+    AppLanguage, ConnectionGroup, ConnectionProfile, ConnectionProtocol, EnvironmentTag,
+    HostIconKind, JumpHostConfig, JumpWorkspaceState, KubectlPortForwardConfig, ServiceKind,
+    SshTerminalConfig, SshTunnelConfig, TerminalApp, slugify,
 };
 pub use parser::{ParsedCommand, parse_command_line, parse_quick_connect, tokenize_shell};
 
