@@ -2077,7 +2077,7 @@ impl JumpGuiApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for row_chunk in hosts.chunks(cols) {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = gap;
                                 for host in row_chunk {
                                     let is_selected = self
@@ -2510,7 +2510,7 @@ impl JumpGuiApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for row_chunk in connections.chunks(cols) {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = gap;
                                 for conn in row_chunk {
                                     let is_selected = self
@@ -2814,7 +2814,6 @@ fn render_termius_tunnel_card(
 
     let frame = Frame::NONE
         .fill(bg)
-        .stroke(border)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
@@ -2854,14 +2853,17 @@ fn render_termius_tunnel_card(
         ui.make_persistent_id(format!("termius_tunnel_card_{}", conn.id)),
         Sense::click(),
     );
-    if resp.hovered() && !is_selected {
-        ui.painter().rect_stroke(
-            frame.response.rect,
-            CornerRadius::same(10),
-            Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x55, 0x69)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let active_border = if resp.hovered() && !is_selected {
+        Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x55, 0x69))
+    } else {
+        border
+    };
+    ui.painter().rect_stroke(
+        frame.response.rect,
+        CornerRadius::same(10),
+        active_border,
+        egui::StrokeKind::Inside,
+    );
     resp
 }
 
@@ -2896,7 +2898,6 @@ fn render_termius_host_card(
 
     let frame = Frame::NONE
         .fill(bg)
-        .stroke(border)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
@@ -2927,14 +2928,17 @@ fn render_termius_host_card(
         ui.make_persistent_id(format!("termius_card_{}", host.id)),
         Sense::click(),
     );
-    if resp.hovered() && !is_selected {
-        ui.painter().rect_stroke(
-            frame.response.rect,
-            CornerRadius::same(10),
-            Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x55, 0x69)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let active_border = if resp.hovered() && !is_selected {
+        Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x55, 0x69))
+    } else {
+        border
+    };
+    ui.painter().rect_stroke(
+        frame.response.rect,
+        CornerRadius::same(10),
+        active_border,
+        egui::StrokeKind::Inside,
+    );
     resp
 }
 
@@ -2963,5 +2967,99 @@ impl eframe::App for JumpGuiApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.shell.store.save(&self.shell.state);
         self.shell.tunnels.stop_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jump_core::{ConnectionProfile, TunnelStatus};
+
+    #[test]
+    fn tunnel_and_host_cards_align_vertically_across_columns() {
+        let ctx = egui::Context::default();
+        let palette = AppPalette::dark();
+        let mut tunnel_rects = Vec::new();
+        let mut host_rects = Vec::new();
+
+        let t1 = ConnectionProfile::new_ssh_default("t1");
+        let t2 = ConnectionProfile::new_ssh_default("t2");
+        let t3 = ConnectionProfile::new_ssh_default("t3");
+        let h1 = ConnectionProfile::new_terminal_default("h1");
+        let h2 = ConnectionProfile::new_terminal_default("h2");
+        let h3 = ConnectionProfile::new_terminal_default("h3");
+
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for (idx, conn) in [&t1, &t2, &t3].into_iter().enumerate() {
+                        let status = if idx == 1 {
+                            TunnelStatus::Running {
+                                local_port: 3308,
+                                pid: 1234,
+                            }
+                        } else {
+                            TunnelStatus::Stopped
+                        };
+                        let resp = render_termius_tunnel_card(
+                            ui,
+                            conn,
+                            idx == 0,
+                            &status,
+                            240.0,
+                            &palette,
+                        );
+                        tunnel_rects.push(resp.rect);
+                    }
+                });
+
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for (idx, host) in [&h1, &h2, &h3].into_iter().enumerate() {
+                        let resp = render_termius_host_card(
+                            ui,
+                            host,
+                            idx == 0,
+                            240.0,
+                            &palette,
+                        );
+                        host_rects.push(resp.rect);
+                    }
+                });
+            });
+        });
+
+        assert_eq!(tunnel_rects.len(), 3);
+        for (i, rect) in tunnel_rects.iter().enumerate().skip(1) {
+            assert!(
+                (rect.top() - tunnel_rects[0].top()).abs() < 0.01,
+                "tunnel card {i} top {} != card 0 top {}",
+                rect.top(),
+                tunnel_rects[0].top()
+            );
+            assert!(
+                (rect.bottom() - tunnel_rects[0].bottom()).abs() < 0.01,
+                "tunnel card {i} bottom {} != card 0 bottom {}",
+                rect.bottom(),
+                tunnel_rects[0].bottom()
+            );
+        }
+
+        assert_eq!(host_rects.len(), 3);
+        for (i, rect) in host_rects.iter().enumerate().skip(1) {
+            assert!(
+                (rect.top() - host_rects[0].top()).abs() < 0.01,
+                "host card {i} top {} != card 0 top {}",
+                rect.top(),
+                host_rects[0].top()
+            );
+            assert!(
+                (rect.bottom() - host_rects[0].bottom()).abs() < 0.01,
+                "host card {i} bottom {} != card 0 bottom {}",
+                rect.bottom(),
+                host_rects[0].bottom()
+            );
+        }
     }
 }
