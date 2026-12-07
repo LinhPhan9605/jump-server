@@ -232,6 +232,53 @@ impl JumpGuiApp {
                         );
                     });
             }
+            UpdateState::Error { message } => {
+                let palette = self.palette;
+                let mut dismiss = false;
+                TopBottomPanel::top("jump_update_banner")
+                    .frame(
+                        Frame::NONE
+                            .fill(Color32::from_rgb(0x36, 0x18, 0x1C))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x7F, 0x29, 0x33)))
+                            .inner_margin(Margin::symmetric(14, 7)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            inline_icon(ui, IconKind::DotFilled, 11.0, palette.danger);
+                            let err_msg = format!(
+                                "{}: {message}",
+                                tr(lang, "Lỗi cập nhật", "Update error")
+                            );
+                            ui.label(RichText::new(err_msg).size(12.0).color(palette.fg));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_button(
+                                    ui,
+                                    IconKind::Close,
+                                    Vec2::splat(22.0),
+                                    11.0,
+                                    palette.muted,
+                                    Color32::TRANSPARENT,
+                                    Stroke::NONE,
+                                    CornerRadius::same(4),
+                                )
+                                .on_hover_text(tr(lang, "Đóng", "Dismiss"))
+                                .clicked()
+                                {
+                                    dismiss = true;
+                                }
+                                ui.hyperlink_to(
+                                    RichText::new(tr(lang, "Tải thủ công", "Manual download"))
+                                        .size(11.5)
+                                        .color(palette.step2_sky),
+                                    jump_engine::updater::GITHUB_RELEASES_PAGE,
+                                );
+                            });
+                        });
+                    });
+                if dismiss {
+                    self.updater.dismiss_banner();
+                }
+            }
             _ => {}
         }
     }

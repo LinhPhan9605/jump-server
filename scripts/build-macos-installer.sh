@@ -7,7 +7,7 @@ DIST_DIR="$ROOT_DIR/dist"
 STAGE_DIR="$DIST_DIR/stage"
 APP_NAME="JumpServer"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
-VERSION="${JUMP_SERVER_VERSION:-0.2.7}"
+VERSION="${JUMP_SERVER_VERSION:-0.2.8}"
 
 echo "==> [1/5] Generating macOS AppIcon assets..."
 if [[ ! -f "$ROOT_DIR/assets/AppIcon-1024.png" || ! -f "$ROOT_DIR/assets/app_icon_128.rgba" || ! -f "$ROOT_DIR/assets/app_icon_256.rgba" ]]; then

@@ -605,6 +605,24 @@ fn extract_and_locate_payload(archive: &Path, extract_dir: &Path) -> CoreResult<
     ))
 }
 
+/// Locates the directory containing `binary_name` inside `extract_dir` (checking both
+/// `extract_dir` itself and any immediate subdirectory).
+#[cfg(any(not(target_os = "macos"), test))]
+fn locate_payload_dir(extract_dir: &Path, binary_name: &str) -> Option<PathBuf> {
+    if extract_dir.join(binary_name).is_file() {
+        return Some(extract_dir.to_path_buf());
+    }
+    if let Ok(entries) = fs::read_dir(extract_dir) {
+        for entry in entries.flatten() {
+            let candidate = entry.path();
+            if candidate.is_dir() && candidate.join(binary_name).is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn extract_and_locate_payload(archive: &Path, extract_dir: &Path) -> CoreResult<PathBuf> {
     let path = build_augmented_path();
@@ -626,14 +644,8 @@ fn extract_and_locate_payload(archive: &Path, extract_dir: &Path) -> CoreResult<
         ));
     }
 
-    let candidates = [
-        extract_dir.join("JumpServer-Ubuntu-Installer"),
-        extract_dir.to_path_buf(),
-    ];
-    for dir in candidates {
-        if dir.join("jump-server").is_file() {
-            return Ok(dir);
-        }
+    if let Some(dir) = locate_payload_dir(extract_dir, "jump-server") {
+        return Ok(dir);
     }
 
     Err(JumpError::ProcessError(
@@ -663,14 +675,8 @@ fn extract_and_locate_payload(archive: &Path, extract_dir: &Path) -> CoreResult<
         ));
     }
 
-    let candidates = [
-        extract_dir.join("JumpServer-Windows-Installer"),
-        extract_dir.to_path_buf(),
-    ];
-    for dir in candidates {
-        if dir.join("jump-server.exe").is_file() {
-            return Ok(dir);
-        }
+    if let Some(dir) = locate_payload_dir(extract_dir, "jump-server.exe") {
+        return Ok(dir);
     }
 
     Err(JumpError::ProcessError(
@@ -786,8 +792,10 @@ fn spawn_platform_installer(staged_dir: &Path, stage_root: &Path) -> CoreResult<
              cp -f \"$SRC_DIR/jump-server-cli\" \"$DEST_DIR/jump-server-cli\"\n\
              chmod +x \"$DEST_DIR/jump-server-cli\"\n\
            fi\n\
-           \"$DEST_BIN\" >/dev/null 2>&1 &\n\
+         elif command -v pkexec >/dev/null 2>&1; then\n\
+           pkexec /bin/sh -c 'cp -f \"$1/jump-server\" \"$2\" && chmod +x \"$2\" && if [ -f \"$1/jump-server-cli\" ]; then cp -f \"$1/jump-server-cli\" \"$3/jump-server-cli\" && chmod +x \"$3/jump-server-cli\"; fi' _ \"$SRC_DIR\" \"$DEST_BIN\" \"$DEST_DIR\"\n\
          fi\n\
+         \"$DEST_BIN\" >/dev/null 2>&1 &\n\
          rm -rf \"$STAGE_ROOT\" \"$0\"\n",
         src = shell_single_quote(&staged_dir.to_string_lossy()),
         dest_bin = shell_single_quote(&current_exe.to_string_lossy()),
@@ -923,5 +931,32 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
         assert_eq!(find_expected_sha256(sums, "missing.zip"), None);
+    }
+
+    #[test]
+    fn locates_payload_dir_for_ubuntu_and_windows_archives() {
+        let base = std::env::temp_dir().join(format!(
+            "jump-updater-locate-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+
+        let ubuntu_dir = base.join("ubuntu").join("jump-server-ubuntu");
+        fs::create_dir_all(&ubuntu_dir).expect("create ubuntu dir");
+        fs::write(ubuntu_dir.join("jump-server"), b"bin").expect("write bin");
+        assert_eq!(
+            locate_payload_dir(&base.join("ubuntu"), "jump-server"),
+            Some(ubuntu_dir)
+        );
+
+        let win_dir = base.join("win").join("JumpServer-Windows");
+        fs::create_dir_all(&win_dir).expect("create win dir");
+        fs::write(win_dir.join("jump-server.exe"), b"bin").expect("write exe");
+        assert_eq!(
+            locate_payload_dir(&base.join("win"), "jump-server.exe"),
+            Some(win_dir)
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

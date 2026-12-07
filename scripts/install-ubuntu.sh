@@ -24,4 +24,8 @@ curl -fSL "$TAR_URL" -o "$TMP_DIR/installer-ubuntu-latest.tar.gz"
 
 echo "-> Đang giải nén và cài đặt..."
 tar -xzf "$TMP_DIR/installer-ubuntu-latest.tar.gz" -C "$TMP_DIR"
-bash "$TMP_DIR/jump-server-ubuntu/install.sh"
+if [[ -f "$TMP_DIR/JumpServer-Ubuntu-Installer/install.sh" ]]; then
+  bash "$TMP_DIR/JumpServer-Ubuntu-Installer/install.sh"
+else
+  bash "$TMP_DIR/jump-server-ubuntu/install.sh"
+fi

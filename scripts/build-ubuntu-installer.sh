@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 STAGE_DIR="$DIST_DIR/ubuntu-stage"
-RAW_VERSION="${JUMP_SERVER_VERSION:-0.2.0}"
+RAW_VERSION="${JUMP_SERVER_VERSION:-0.2.8}"
 DEB_VERSION="${RAW_VERSION#v}"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 
@@ -16,14 +16,14 @@ cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p jump-server -p j
 
 echo "==> [2/3] Packaging installer-ubuntu-latest.tar.gz..."
 rm -rf "$STAGE_DIR" "$DIST_DIR/installer-ubuntu-latest.tar.gz" "$DIST_DIR/jump-server-ubuntu-${ARCH}.deb"
-mkdir -p "$STAGE_DIR/jump-server-ubuntu"
+mkdir -p "$STAGE_DIR/JumpServer-Ubuntu-Installer"
 
-cp "$ROOT_DIR/target/release/jump-server" "$STAGE_DIR/jump-server-ubuntu/jump-server"
-cp "$ROOT_DIR/target/release/jump-server-cli" "$STAGE_DIR/jump-server-ubuntu/jump-server-cli"
-cp "$ROOT_DIR/assets/AppIcon-1024.png" "$STAGE_DIR/jump-server-ubuntu/jump-server.png"
-chmod +x "$STAGE_DIR/jump-server-ubuntu/jump-server" "$STAGE_DIR/jump-server-ubuntu/jump-server-cli"
+cp "$ROOT_DIR/target/release/jump-server" "$STAGE_DIR/JumpServer-Ubuntu-Installer/jump-server"
+cp "$ROOT_DIR/target/release/jump-server-cli" "$STAGE_DIR/JumpServer-Ubuntu-Installer/jump-server-cli"
+cp "$ROOT_DIR/assets/AppIcon-1024.png" "$STAGE_DIR/JumpServer-Ubuntu-Installer/jump-server.png"
+chmod +x "$STAGE_DIR/JumpServer-Ubuntu-Installer/jump-server" "$STAGE_DIR/JumpServer-Ubuntu-Installer/jump-server-cli"
 
-cat > "$STAGE_DIR/jump-server-ubuntu/install.sh" <<'EOF'
+cat > "$STAGE_DIR/JumpServer-Ubuntu-Installer/install.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -50,9 +50,9 @@ DESKTOP
 
 echo "Cai dat thanh cong! Chay: $BIN_DIR/jump-server (hoac mo JumpServer tu menu Ung dung)"
 EOF
-chmod +x "$STAGE_DIR/jump-server-ubuntu/install.sh"
+chmod +x "$STAGE_DIR/JumpServer-Ubuntu-Installer/install.sh"
 
-tar -czf "$DIST_DIR/installer-ubuntu-latest.tar.gz" -C "$STAGE_DIR" "jump-server-ubuntu"
+tar -czf "$DIST_DIR/installer-ubuntu-latest.tar.gz" -C "$STAGE_DIR" "JumpServer-Ubuntu-Installer"
 
 echo "==> [3/3] Building Debian/Ubuntu package (.deb)..."
 if command -v dpkg-deb >/dev/null 2>&1; then

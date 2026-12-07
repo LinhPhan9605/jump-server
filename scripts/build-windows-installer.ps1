@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 # Build JumpServer Windows release installer:
 #   - dist/installer-windows-latest.zip
@@ -6,7 +6,7 @@
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $DistDir = Join-Path $RootDir "dist"
 $StageDir = Join-Path $DistDir "windows-stage"
-$BundleDir = Join-Path $StageDir "JumpServer-Windows"
+$BundleDir = Join-Path $StageDir "JumpServer-Windows-Installer"
 $ZipPath = Join-Path $DistDir "installer-windows-latest.zip"
 
 Write-Host "==> [1/2] Building Windows release binaries (jump-server.exe & jump-server-cli.exe)..."
